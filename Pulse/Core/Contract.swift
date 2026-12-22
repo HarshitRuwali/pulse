@@ -35,7 +35,7 @@ struct DatasourceRef: Codable, Hashable, Sendable, Identifiable {
 /// One machine, discovered from node_uname_info (or `up`) by the host label.
 struct HostSummary: Hashable, Sendable, Identifiable {
     var name: String          // value of the host label
-    var isUp: Bool            // max(up) by host == 1
+    var isUp: Bool            // reports node_uname_info and max(up) by host != 0
     var cpuPercent: Double?   // 0...100
     var memoryPercent: Double?
     var rootDiskPercent: Double?
@@ -43,6 +43,8 @@ struct HostSummary: Hashable, Sendable, Identifiable {
     var uptimeSeconds: Double?
     var cpuCount: Int?
     var extraLabels: [String: String] = [:]   // e.g. role, os from node_uname_info
+    /// Grafana no longer lists it; shown because this device saw it before (KnownHosts).
+    var isRemembered: Bool = false
     var id: String { name }
 }
 
@@ -68,6 +70,11 @@ struct Sample: Hashable, Sendable, Identifiable {
 
 enum AlertState: String, Codable, Sendable, CaseIterable {
     case firing, pending, normal, nodata = "nodata", error
+
+    /// Counted on the Alerts tab badge: firing, or the rule cannot evaluate.
+    var needsAttention: Bool {
+        self == .firing || self == .error || self == .nodata
+    }
 }
 
 struct AlertInstance: Hashable, Sendable, Identifiable {
@@ -112,6 +119,24 @@ struct Panel: Hashable, Sendable, Identifiable {
     var targets: [PanelTarget]
     var text: String?                // for .text panels
     var rowTitle: String?            // title of the row this panel sits under
+    /// Grafana's thresholds mode "percentage": values are percent of min...max.
+    var thresholdsArePercent: Bool = false
+}
+
+extension Panel {
+    /// Thresholds in data units. Percentage thresholds are placed between the
+    /// panel's min and max, or the data's own range where those are unset.
+    func absoluteThresholds(dataMin: Double?, dataMax: Double?) -> [Threshold] {
+        guard thresholdsArePercent else { return thresholds }
+        guard let low = min ?? dataMin, let high = max ?? dataMax, high > low else {
+            // No range to scale against (one value, or a flat line): keep only the
+            // base colour, as Grafana does.
+            return thresholds.filter { $0.value == nil }
+        }
+        return thresholds.map { step in
+            Threshold(value: step.value.map { low + (high - low) * $0 / 100 }, color: step.color)
+        }
+    }
 }
 
 struct Threshold: Hashable, Sendable {
@@ -148,21 +173,27 @@ struct LogLine: Hashable, Sendable, Identifiable {
 enum GrafanaError: Error, LocalizedError, Equatable {
     case notConfigured
     case badURL
+    case insecureHost              // plain http to a name ATS will not allow
     case unauthorized              // 401/403: wrong or under-privileged token
     case http(Int, String)
     case decoding(String)
     case query(String)             // Prometheus/Loki returned status "error"
     case transport(String)
+    case datasourceMissing         // the saved datasource UID is gone from Grafana
 
     var errorDescription: String? {
         switch self {
         case .notConfigured: return "Not connected. Add your Grafana address and token in Settings."
         case .badURL: return "That Grafana address is not a valid URL."
+        case .insecureHost:
+            return "iOS allows plain http only to IP addresses, single-word names and .local names. Use https for this address."
         case .unauthorized: return "Grafana refused the token. Check it exists and has the Viewer role."
         case let .http(code, body): return "Grafana answered HTTP \(code). \(body.prefix(200))"
         case let .decoding(what): return "Could not read Grafana's answer: \(what)"
         case let .query(msg): return "Query failed: \(msg)"
         case let .transport(msg): return msg
+        case .datasourceMissing:
+            return "The datasource in use is no longer in Grafana. Choose another in Settings."
         }
     }
 }

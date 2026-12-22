@@ -156,7 +156,7 @@ struct GrafanaClient: GrafanaAPI {
         let knownQuery = "max by (\(label)) (max_over_time(node_uname_info[6h]))"
         let infoQuery = "max by (\(label), nodename, release, role, os) (max_over_time(node_uname_info[6h]))"
         let presentQuery = "max by (\(label)) (node_uname_info)"
-        let upQuery = "min by (\(label)) (up{\(label)!=\"\"})"
+        let upQuery = "max by (\(label)) (up{\(label)!=\"\"})"
         let cpuQuery = "100 * (1 - avg by (\(label)) (rate(node_cpu_seconds_total{mode=\"idle\"}[5m])))"
         let memQuery = "100 * (1 - (sum by (\(label)) (node_memory_MemAvailable_bytes) / sum by (\(label)) (node_memory_MemTotal_bytes)))"
         let rootFilter = "{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}"
@@ -205,6 +205,9 @@ struct GrafanaClient: GrafanaAPI {
         let result: [HostSummary] = names.map { (name: String) -> HostSummary in
             let isUp: Bool
             if let current = presentNames {
+                // node_uname_info present means node_exporter answers. up is the
+                // best of the host's targets, so one failed side exporter
+                // (cAdvisor, promtail) does not mark the whole host down.
                 isUp = current.contains(name) && up[name] != 0
             } else {
                 // The presence query failed: only an explicit up == 1 counts.
@@ -288,6 +291,10 @@ struct GrafanaClient: GrafanaAPI {
                (object["status"] as? String) == "error",
                let message = object["error"] as? String {
                 throw GrafanaError.query(message)
+            }
+            // Grafana's own 404 is JSON with a message; one from Prometheus or Loki is not.
+            if code == 404, let object = try? GrafanaClient.jsonObject(Data(body.utf8)), object["message"] is String {
+                throw GrafanaError.datasourceMissing
             }
             throw GrafanaError.http(code, body)
         }

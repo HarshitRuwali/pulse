@@ -11,16 +11,21 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
-if [[ "${1:-}" == "--staged" ]]; then
-  mapfile -t files < <(git diff --cached --name-only --diff-filter=ACMR)
-else
-  mapfile -t files < <(git ls-files)
-fi
+# A while-read loop, not mapfile, and no arrays: macOS ships bash 3.2, which
+# has no mapfile and treats an empty array as unbound under set -u.
+list_files() {
+  if [[ "${1:-}" == "--staged" ]]; then
+    git diff --cached --name-only --diff-filter=ACMR
+  else
+    git ls-files
+  fi
+}
 
 status=0
 report() { echo "hard-coded value: $1"; status=1; }
 
-for f in "${files[@]}"; do
+while IFS= read -r f; do
+  [[ -n "$f" ]] || continue
   [[ -f "$f" ]] || continue
   case "$f" in
     scripts/check-hardcoded.sh|Config/Local.example.xcconfig) continue ;;
@@ -46,7 +51,7 @@ for f in "${files[@]}"; do
     | grep -vE '@(example\.(com|org|net)|users\.noreply\.github\.com)$' \
     | sed "s|^|$f: email address: |" | grep . && status=1 || true
   grep -nE 'DEVELOPMENT_TEAM *= *[A-Z0-9]{10}\b' <<<"$content" | sed "s|^|$f: Apple team ID: |" | grep . && status=1 || true
-done
+done < <(list_files "${1:-}")
 
 if [[ $status -ne 0 ]]; then
   echo "Move the value into Settings, Config/Local.xcconfig or a test fixture with example names."

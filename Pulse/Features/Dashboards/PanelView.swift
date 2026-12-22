@@ -42,8 +42,28 @@ struct PanelView: View {
         LoadKey(panel: panel, variables: variables, range: range, refresh: refreshToken, retry: retryToken)
     }
 
+    /// Targets the app can run: PromQL for the Prometheus datasource in Settings.
+    /// A nil UID or type means the dashboard default, which is assumed to be it.
     private var queryTargets: [PanelTarget] {
-        panel.targets.filter { $0.datasourceType != "loki" && !$0.expr.isEmpty }
+        let prometheusUID: String? = model.settings?.prometheusUID
+        return panel.targets.filter { target in
+            guard !target.expr.isEmpty else { return false }
+            let typeMatches: Bool = target.datasourceType == nil || target.datasourceType == "prometheus"
+            let uidMatches: Bool = target.datasourceUID == nil || target.datasourceUID == prometheusUID
+            return typeMatches && uidMatches
+        }
+    }
+
+    /// Targets left out because they use Loki or another datasource.
+    private var skippedTargets: [PanelTarget] {
+        let kept: [PanelTarget] = queryTargets
+        return panel.targets.filter { !$0.expr.isEmpty && !kept.contains($0) }
+    }
+
+    private var skippedNote: String {
+        skippedTargets.allSatisfy { $0.datasourceType == "loki" }
+            ? "Log queries are not shown in this panel."
+            : "Queries for other datasources are not shown in this panel."
     }
 
     private var needsData: Bool {
@@ -70,9 +90,12 @@ struct PanelView: View {
     @ViewBuilder
     private var dataContent: some View {
         if queryTargets.isEmpty {
-            note(panel.targets.contains { $0.datasourceType == "loki" }
-                ? "Log queries are not shown in this panel."
-                : "This panel has no query.")
+            if skippedTargets.isEmpty {
+                note("This panel has no query.")
+            } else {
+                note(skippedNote)
+                openInGrafana
+            }
         } else if let loadError {
             ErrorBanner(loadError, retry: { retryToken += 1 })
         } else if !hasLoaded {
@@ -82,17 +105,31 @@ struct PanelView: View {
             if series.isEmpty {
                 note("No data")
             } else {
-                SeriesChart(series: series, unit: panel.unit, thresholds: panel.thresholds)
-                if panel.targets.contains(where: { $0.datasourceType == "loki" }) {
-                    note("Log queries are not shown in charts.")
-                }
+                SeriesChart(series: series, unit: panel.unit, thresholds: seriesThresholds)
+                partialNote
             }
         } else if values.isEmpty {
             note("No data")
         } else if panel.kind == .table {
             tableContent
+            partialNote
         } else {
             tiles
+            partialNote
+        }
+    }
+
+    @ViewBuilder
+    private var partialNote: some View {
+        if !skippedTargets.isEmpty {
+            note(skippedNote)
+        }
+    }
+
+    @ViewBuilder
+    private var openInGrafana: some View {
+        if let url = grafanaURL {
+            Link("Open in Grafana", destination: url)
         }
     }
 
@@ -151,10 +188,20 @@ struct PanelView: View {
         }
     }
 
+    private var seriesThresholds: [Threshold] {
+        let numbers: [Double] = series.flatMap { $0.points.map(\.value) }.filter(\.isFinite)
+        return panel.absoluteThresholds(dataMin: numbers.min(), dataMax: numbers.max())
+    }
+
+    private var valueThresholds: [Threshold] {
+        let numbers: [Double] = values.map(\.value).filter(\.isFinite)
+        return panel.absoluteThresholds(dataMin: numbers.min(), dataMax: numbers.max())
+    }
+
     /// Colour of the highest threshold at or below the value.
     private func thresholdColor(_ value: Double) -> Color {
         var result: Color = .primary
-        for threshold in panel.thresholds {
+        for threshold in valueThresholds {
             if let limit = threshold.value, limit > value { continue }
             result = GrafanaColor.color(threshold.color)
         }
@@ -173,9 +220,7 @@ struct PanelView: View {
     @ViewBuilder
     private var unsupportedContent: some View {
         note("This panel type is not drawn in the app.")
-        if let url = grafanaURL {
-            Link("Open in Grafana", destination: url)
-        }
+        openInGrafana
     }
 
     private var grafanaURL: URL? {
