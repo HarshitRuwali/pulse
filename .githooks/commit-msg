@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Enforces Conventional Commits on the subject line, and no em dashes.
+subject=$(head -n1 "$1")
+types='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
+if ! grep -qE "^(${types})(\([a-z0-9-]+\))?!?: [^ ].{0,70}$" <<<"$subject"; then
+  echo "commit-msg: subject must be Conventional Commits, under 72 characters:"
+  echo "  <type>(<scope>): <summary>   types: ${types//|/, }"
+  echo "  got: $subject"
+  exit 1
+fi
+if grep -q $'\xe2\x80\x94' "$1"; then
+  echo "commit-msg: no em dashes in commit messages"
+  exit 1
+fi

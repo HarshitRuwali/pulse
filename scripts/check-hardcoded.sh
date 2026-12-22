@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Fails when a tracked (or staged) file contains something that must never be
+# hard-coded: a real IPv4 address, a tailnet or LAN name, a Grafana token, an
+# email address, or an Apple team ID outside the example config.
+#
+#   scripts/check-hardcoded.sh            # every tracked file
+#   scripts/check-hardcoded.sh --staged   # only what is about to be committed
+#
+# Allowed: documentation ranges 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24,
+# loopback, 0.0.0.0, and example.com/.org/.net names.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+if [[ "${1:-}" == "--staged" ]]; then
+  mapfile -t files < <(git diff --cached --name-only --diff-filter=ACMR)
+else
+  mapfile -t files < <(git ls-files)
+fi
+
+status=0
+report() { echo "hard-coded value: $1"; status=1; }
+
+for f in "${files[@]}"; do
+  [[ -f "$f" ]] || continue
+  case "$f" in
+    scripts/check-hardcoded.sh|Config/Local.example.xcconfig) continue ;;
+    *.png|*.jpg|*.pdf) continue ;;
+  esac
+  if [[ "${1:-}" == "--staged" ]]; then content=$(git show ":$f"); else content=$(cat "$f"); fi
+
+  # IPv4 addresses, except documentation ranges, loopback and 0.0.0.0.
+  while IFS= read -r ip; do
+    [[ -z "$ip" ]] && continue
+    case "$ip" in
+      192.0.2.*|198.51.100.*|203.0.113.*|127.0.0.1|0.0.0.0) ;;
+      *) # skip version-like strings such as 1.2.3.4 in build settings only if all octets < 10
+         if [[ "$ip" =~ ^[0-9]\.[0-9]\.[0-9]\.[0-9]$ ]]; then continue; fi
+         report "$f: IPv4 address $ip" ;;
+    esac
+  done < <(grep -oE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' <<<"$content" || true)
+
+  grep -nE '\.ts\.net\b|\.lan\b|\.home\.arpa\b|\.internal\b' <<<"$content" | sed "s|^|$f: tailnet or LAN name: |" | grep . && status=1 || true
+  grep -nE 'glsa_[A-Za-z0-9_]{8,}|eyJrIjoi[A-Za-z0-9+/=]{8,}' <<<"$content" | sed "s|^|$f: Grafana token: |" | grep . && status=1 || true
+  grep -nE 'Bearer [A-Za-z0-9._-]{16,}' <<<"$content" | sed "s|^|$f: literal bearer token: |" | grep . && status=1 || true
+  grep -noE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' <<<"$content" \
+    | grep -vE '@(example\.(com|org|net)|users\.noreply\.github\.com)$' \
+    | sed "s|^|$f: email address: |" | grep . && status=1 || true
+  grep -nE 'DEVELOPMENT_TEAM *= *[A-Z0-9]{10}\b' <<<"$content" | sed "s|^|$f: Apple team ID: |" | grep . && status=1 || true
+done
+
+if [[ $status -ne 0 ]]; then
+  echo "Move the value into Settings, Config/Local.xcconfig or a test fixture with example names."
+fi
+exit $status

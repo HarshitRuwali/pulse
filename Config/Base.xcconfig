@@ -1,0 +1,8 @@
+// Shared build settings. Nothing personal lives here: your Apple team and bundle
+// prefix go in Config/Local.xcconfig, which git ignores. Copy
+// Config/Local.example.xcconfig to Config/Local.xcconfig and fill it in.
+
+PULSE_BUNDLE_ID_PREFIX = com.example
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"
