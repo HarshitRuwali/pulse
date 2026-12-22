@@ -142,6 +142,11 @@ struct PanelThresholdTests {
         #expect(values.map(\.value) == [nil, 18])
     }
 
+    @Test func percentThresholdsOnASingleValueKeepBase() {
+        let values = panel(min: nil, max: nil, percent: true).absoluteThresholds(dataMin: 42, dataMax: 42)
+        #expect(values.map(\.value) == [nil])
+    }
+
     @Test func percentThresholdsWithoutRangeKeepBase() {
         let values = panel(min: nil, max: nil, percent: true).absoluteThresholds(dataMin: nil, dataMax: nil)
         #expect(values.map(\.value) == [nil])

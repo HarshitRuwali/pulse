@@ -128,8 +128,9 @@ extension Panel {
     /// panel's min and max, or the data's own range where those are unset.
     func absoluteThresholds(dataMin: Double?, dataMax: Double?) -> [Threshold] {
         guard thresholdsArePercent else { return thresholds }
-        guard let low = min ?? dataMin, let high = max ?? dataMax, high >= low else {
-            // No range to scale against: keep only the base colour.
+        guard let low = min ?? dataMin, let high = max ?? dataMax, high > low else {
+            // No range to scale against (one value, or a flat line): keep only the
+            // base colour, as Grafana does.
             return thresholds.filter { $0.value == nil }
         }
         return thresholds.map { step in
