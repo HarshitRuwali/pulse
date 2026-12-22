@@ -43,7 +43,7 @@ export function Host({ route }: { route: { params: { name: string } } }) {
       {!hosts.data && !hosts.error ? <Loading what="machine" /> : undefined}
       {hosts.data ? <Vitals host={host} /> : undefined}
       {mine.length > 0 ? <Section title="alerts" detail={String(mine.length)}><AlertRows alerts={mine} onHost /></Section> : undefined}
-      {extensions.filter((e) => enabled[e.id]).map((e) => <HostControls key={e.id} extension={e} host={name} />)}
+      {extensions.filter((e) => e.provides === 'controls' && enabled[e.id]).map((e) => <HostControls key={e.id} extension={e} host={name} />)}
       <Segmented isWide value={range} onChange={setRange} options={TIME_RANGES.map((id) => ({ id, title: id }))} />
       {hostCharts(selector, rangeStep(range)).map((chart) => (
         <HostPlot key={chart.title} chart={chart} host={name} range={range} />

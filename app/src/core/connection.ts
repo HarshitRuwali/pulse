@@ -54,6 +54,16 @@ export function allowsPlainHTTP(host: string): boolean {
   return !name.includes('.') || name.endsWith('.local')
 }
 
+/** 100.64.0.0/10 and Tailscale's own IPv6 range. Encrypted, but only while Tailscale is on. */
+export function isTailscaleAddress(host: string): boolean {
+  const name = host.toLowerCase().replace(/^\[|\]$/g, '')
+  if (name.startsWith('fd7a:115c:a1e0:')) return true
+  // A leading zero makes some parsers read an octal number, and so another address.
+  const parts = name.split('.')
+  if (parts.length !== 4 || !parts.every((p) => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255)) return false
+  return parts[0] === '100' && Number(parts[1]) >= 64 && Number(parts[1]) <= 127
+}
+
 function isIPv4(name: string): boolean {
   const octets = name.split('.')
   return octets.length === 4 && octets.every((o) => /^\d{1,3}$/.test(o) && Number(o) <= 255)

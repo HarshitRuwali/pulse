@@ -23,6 +23,7 @@ bun run typecheck
 bun tools/fake-grafana.ts 3000    # try the app with invented data, token example-token
 bun tools/fake-proxmox.ts 8006    # prints its token
 bun tools/fake-helper.ts 8765     # prints its pairing line
+bun tools/fake-hermes.ts 9900     # prints its token
 python3 -m unittest discover -s ../helper/tests
 ```
 
@@ -31,7 +32,7 @@ python3 -m unittest discover -s ../helper/tests
 | Folder | What |
 |---|---|
 | `src/core` | Grafana client, parsing, charts, units. No UI and no device access |
-| `src/extensions` | Things the app can act on: Proxmox VE, and services through [the helper](../helper/README.md) |
+| `src/extensions` | Things the app can act on: Proxmox VE, and services through [the helper](../helper/README.md). Hermes answers questions about alerts |
 | `src/demo` | Example data for "Look around", also behind the fake servers |
 | `src/state` | Settings, secrets, running actions, loading |
 | `src/screens`, `src/ui`, `src/theme` | Pages, components and the four themes |
@@ -74,3 +75,27 @@ pveum acl modify /vms --tokens 'pulse@pve!phone' --roles PulseOperator
 ```
 
 To revoke it: `pveum user token remove pulse@pve phone`.
+
+## Connect Hermes
+
+On an alert's page, Pulse can ask a [Hermes](https://github.com/NousResearch/hermes-agent) agent why
+it fires and how to fix it. It uses Hermes' own A2A server; nothing else is installed. In that
+agent's `.env`:
+
+```bash
+A2A_PORT=9900                                # this is what turns the server on
+A2A_HOST=<its Tailscale IP>                  # never a public address
+A2A_PEER_TOKENS=pulse:<a new random token>   # added to the peers already there, with a comma
+A2A_TRUSTED_PEERS=pulse                      # the same
+A2A_REPLY_TIMEOUT=900                        # an investigation can outlast the default 5 minutes
+```
+
+Restart its gateway. In the app: Settings, Hermes, with `http://<its Tailscale IP>:9900` and the token.
+Plain http is accepted only for a Tailscale address, and Pulse sends nothing there while Tailscale
+is off. Https, for example with `tailscale serve`, is the better choice where you can.
+
+To cut the phone off, remove `pulse:...` from `A2A_PEER_TOKENS` and restart the gateway.
+
+**What the token can do.** Pulse only ever asks for an investigation and tells the agent to change
+nothing, but A2A tokens have no limits of their own: whoever holds this one can ask the agent for
+anything it is able to do. Give Pulse an agent whose tools and credentials can only read.

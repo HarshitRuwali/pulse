@@ -256,6 +256,10 @@ export function ExtensionPage({ route }: { route: { params: { id: string } } }) 
       const summary = await store.saveExtension(extension.id, values.current)
       for (const field of extension.fields) if (field.isList) values.current[field.key] = ''
       setSaves((n) => n + 1)
+      if (extension.provides === 'triage') {
+        setMessage({ text: `Connected to ${summary}. Open an alert to ask it.`, isError: false })
+        return
+      }
       const count = (await store.session(extension.id)?.resources())?.length ?? 0
       setMessage(count > 0
         ? { text: extension.fields.some((f) => f.isList) ? `Connected: ${summary}` : `Connected to ${summary}, ${count} machines`, isError: false }
@@ -304,7 +308,7 @@ export function ExtensionPage({ route }: { route: { params: { id: string } } }) 
       })}
       <Button title={config ? 'Save' : 'Connect'} isPrimary isBusy={isBusy} onPress={() => { void save() }} />
       {message ? (message.isError ? <Notice tone="red" message={message.text} /> : <Body tone="green" align="center">{message.text}</Body>) : undefined}
-      {config ? <Button title={extension.fields.some((f) => f.isList) ? 'Show everything' : 'Show its machines'} onPress={() => { nav.push('Resources', { extensionId: extension.id }) }} /> : undefined}
+      {config && extension.provides === 'controls' ? <Button title={extension.fields.some((f) => f.isList) ? 'Show everything' : 'Show its machines'} onPress={() => { nav.push('Resources', { extensionId: extension.id }) }} /> : undefined}
       {config ? (
         <View layout={{ alignItems: 'center' }}>
           <TextButton title={extension.fields.some((f) => f.isList) ? 'Turn off and remove all keys' : 'Turn off and remove its token'} tone="red" onPress={() => { store.removeExtension(extension.id); nav.goBack() }} />

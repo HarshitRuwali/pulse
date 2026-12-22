@@ -45,6 +45,19 @@ export interface HistoryEntry {
   result: 'started' | 'succeeded' | 'failed' | 'unknown' | 'refused'
   message?: string
 }
+/** One question about an alert, and its answer. */
+export interface TriageRecord {
+  conversation: string
+  askedAt: number
+  endedAt?: number
+  status: 'working' | 'answered' | 'asks' | 'failed'
+  /** The answer, the question back, or why there is none. */
+  text?: string
+  /** The answer could not be fetched, but it may exist. */
+  isLost?: boolean
+  /** When the alert it is about began. The same alert can fire again. */
+  firing?: number
+}
 export interface AppState {
   /** The phone's secrets could not be read yet, so nothing else here can be trusted. */
   isLocked: boolean
@@ -61,10 +74,13 @@ export interface AppState {
   favourites: Favourites
   /** Newest first. */
   history: HistoryEntry[]
+  /** By server and alert. */
+  triage: Record<string, TriageRecord>
 }
 
 const TOKEN = 'grafana-token'
 const HISTORY_LIMIT = 200
+const TRIAGE_LIMIT = 40
 const REFRESH = { min: 10, max: 300, initial: 30 }
 const secretKey = (extension: string, field: string) => `extension.${extension}.${field}`
 
@@ -113,6 +129,14 @@ function readHistory(storage: Storage): HistoryEntry[] {
   return (saved as HistoryEntry[]).filter((e) => typeof e?.at === 'number' && typeof e.target === 'string' && typeof e.action === 'string')
     // The app was closed while this one ran.
     .map((e) => (e.result === 'started' ? { ...e, result: 'unknown', message: 'Pulse was closed before the result was known.' } : e))
+}
+
+const TRIAGE_STATUS = ['working', 'answered', 'asks', 'failed']
+function readTriage(storage: Storage): Record<string, TriageRecord> {
+  return Object.fromEntries(Object.entries(record(readJSON(storage, 'triage'))).filter((pair): pair is [string, TriageRecord] => {
+    const { conversation, askedAt, status, text } = record(pair[1])
+    return typeof conversation === 'string' && typeof askedAt === 'number' && TRIAGE_STATUS.includes(status as string) && (text === undefined || typeof text === 'string')
+  }))
 }
 
 export class AppStore {
@@ -168,6 +192,7 @@ export class AppStore {
       extensions: readExtensions(storage),
       favourites: this.readFavourites(settings),
       history: readHistory(storage),
+      triage: readTriage(storage),
     }
   }
 
@@ -260,13 +285,13 @@ export class AppStore {
     this.attempt++
     const { storage } = this.device
     this.deleteAllSecrets()
-    for (const key of ['settings', 'knownHosts', 'extensions', 'favourites', 'history', 'snapshots']) storage.remove(key)
+    for (const key of ['settings', 'knownHosts', 'extensions', 'favourites', 'history', 'snapshots', 'triage']) storage.remove(key)
     this.sessions.clear()
     this.token = ''
     const { settings: _removed, ...rest } = this.current
     this.current = rest
     this.rebuildClient()
-    this.update({ connectionID: this.current.connectionID + 1, extensions: {}, favourites: { hosts: [], boards: [] }, history: [] })
+    this.update({ connectionID: this.current.connectionID + 1, extensions: {}, favourites: { hosts: [], boards: [] }, history: [], triage: {} })
   }
 
   /** Example data with no server. Leaving it is signing out. */
@@ -330,6 +355,19 @@ export class AppStore {
     if (!this.current.settings) return
     this.device.storage.set('history', JSON.stringify(history))
     this.update({ history })
+  }
+
+  // Questions about alerts
+
+  setTriage(key: string, entry: TriageRecord): void {
+    // Signed out meanwhile: what was cleared stays cleared.
+    if (!this.current.settings) return
+    const all = Object.entries({ ...this.current.triage, [key]: entry })
+    this.writeTriage(Object.fromEntries(all.sort(([, a], [, b]) => b.askedAt - a.askedAt).slice(0, TRIAGE_LIMIT)))
+  }
+  private writeTriage(triage: Record<string, TriageRecord>): void {
+    this.device.storage.set('triage', JSON.stringify(triage))
+    this.update({ triage })
   }
 
   // Remembered hosts
@@ -403,6 +441,8 @@ export class AppStore {
       else open[field.key] = value
     }
     this.sessions.set(id, session)
+    // Another assistant knows nothing of the questions to the last one.
+    if (extension.provides === 'triage' && !sameServer) this.writeTriage({})
     this.writeExtensions({
       ...this.current.extensions,
       // Read now, not before the check: the user may have corrected a link meanwhile.
@@ -458,6 +498,7 @@ export class AppStore {
     this.deleteExtensionSecrets(id)
     this.sessions.delete(id)
     const { [id]: _removed, ...rest } = this.current.extensions
+    if (extensionById(id)?.provides === 'triage') this.writeTriage({})
     this.writeExtensions(rest)
   }
 

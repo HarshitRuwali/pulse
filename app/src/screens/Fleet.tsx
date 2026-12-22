@@ -60,7 +60,7 @@ export function Fleet() {
         : all.length === 0
           ? <Empty title="no machines" message="Grafana returned no hosts. The host label in Settings may be wrong." />
           : <Summary hosts={all} alerts={attention} history={history.data} />}
-      {extensions.filter((e) => enabled[e.id]).map((e) => <ExtensionRow key={e.id} id={e.id} />)}
+      {extensions.filter((e) => e.provides === 'controls' && enabled[e.id]).map((e) => <ExtensionRow key={e.id} id={e.id} />)}
       {all && all.length > 6 ? <Field label="Search machines" placeholder="Search machines" returnKey="search" onChange={setSearch} /> : undefined}
       {all && all.length > 0 && shown.length === 0 ? <Empty title="no match" message={`No machine is called “${search.trim()}”.`} /> : undefined}
       {layout === 'graphs'

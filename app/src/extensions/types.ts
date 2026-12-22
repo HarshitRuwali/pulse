@@ -68,6 +68,22 @@ export interface TaskHandle {
   poll(signal?: AbortSignal): Promise<TaskState>
 }
 
+export type TriageState =
+  /** The other side knows no such conversation. */
+  | { state: 'none' }
+  | { state: 'working' }
+  | { state: 'answered'; text: string }
+  /** It needs to know something before it can go on. */
+  | { state: 'asks'; text: string }
+  | { state: 'failed'; message: string }
+
+/** Answers questions about alerts. An answer may take minutes. */
+export interface Assistant {
+  /** Sends a question once. May reject while the other side goes on working on it. */
+  ask(conversation: string, text: string): Promise<TriageState>
+  read(conversation: string, signal?: AbortSignal): Promise<TriageState>
+}
+
 export interface ExtensionSession {
   /** Proves the settings; resolves to a line such as "Proxmox VE 9.3.1". */
   check(signal?: AbortSignal): Promise<string>
@@ -75,12 +91,16 @@ export interface ExtensionSession {
   /** Only the actions that make sense for its status and that the token may do. */
   actions(resource: Resource): ResourceAction[]
   run(resource: Resource, actionId: string): Promise<TaskHandle>
+  /** Only when the extension provides triage. */
+  assistant?: Assistant
 }
 
 export interface Extension {
   id: string
   name: string
   summary: string
+  /** controls: machines and services to act on. triage: an assistant to ask about alerts. */
+  provides: 'controls' | 'triage'
   fields: ExtensionField[]
   /** Throws an Error with a message for people when a value is wrong. */
   open(values: Record<string, string>, transport: Transport, crypto: Crypto): ExtensionSession

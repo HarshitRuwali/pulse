@@ -12,6 +12,7 @@ import { Body, Display } from '../ui/text'
 import { useTheme } from '../ui/theme'
 import { explain } from './errors'
 import { useNav } from './routes'
+import { Triage } from './Triage'
 
 export function useAlertColor() {
   const { p } = useTheme()
@@ -82,6 +83,7 @@ export function AlertPage({ route }: { route: { params: { alert: AlertInstance }
         {alert.annotations['summary'] ? <Body>{alert.annotations['summary']}</Body> : undefined}
         {alert.annotations['description'] ? <Body size={13.5} tone="dim">{alert.annotations['description']}</Body> : undefined}
       </Card>
+      <Triage alert={alert} />
       {host ? <Button title={`Open ${host}`} onPress={() => { nav.push('Host', { name: host }) }} /> : undefined}
       {runbook && /^https?:\/\//.test(runbook) ? (
         <Button title="Open runbook" onPress={() => { Linking.openURL(runbook).catch(() => { setLinkError('The runbook could not be opened.') }) }} />

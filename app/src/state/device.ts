@@ -1,5 +1,6 @@
 import { PulseKit } from 'app-pulsekit'
 import { MMKV } from 'nitro-mmkv'
+import { isTailscaleAddress, urlHost } from '../core/connection'
 import { AbortError, NetworkError, type Transport } from '../core/http'
 import { withDemo } from '../demo'
 import { AppStore } from './store'
@@ -13,6 +14,11 @@ const TIMEOUT_MS = 20_000
 // NitroUI's fetch drops Authorization when a redirect leaves the origin, which
 // the clients rely on. Cookies are off: every request carries its own token.
 const network: Transport = async (request) => {
+  // A Tailscale address belongs to whoever answers on it once Tailscale is off, such as a
+  // stranger's Wi-Fi, and over http they would be handed the token.
+  if (request.url.startsWith('http://') && isTailscaleAddress(urlHost(request.url)) && !kit.hasTailnetAddress()) {
+    throw new NetworkError('Tailscale is off, so nothing was sent.')
+  }
   const controller = new AbortController()
   const cancel = () => { controller.abort() }
   if (request.signal?.aborted) throw new AbortError()

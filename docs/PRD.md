@@ -128,6 +128,18 @@ running arbitrary commands as root in the guest, and not at all for containers. 
 restarts systemd units and Docker containers that root listed on that machine. Requests are
 signed, cannot be replayed, and never carry the key. Design: [SERVICE-HELPER.md](SERVICE-HELPER.md).
 
+## Triage
+
+An alert says that something is wrong, not what to do. An extension that provides `triage` instead
+of `controls` answers questions about alerts. The first is `hermes`, over A2A 1.0.
+
+- The question holds the alert's name, state, labels and annotations, and tells the agent to
+  investigate and change nothing. The answer is a verdict, the cause and the steps to fix it.
+- An answer takes minutes. The question is sent once under a conversation id made by the app, and
+  the answer is looked up by that id, so a locked phone or a closed app loses nothing.
+- The app never turns an answer into an action. The person reads it and acts through the controls.
+- What the agent could do is decided on its side. See "Connect Hermes" in the app's README.
+
 ## Around the core
 
 - **Widgets** for the home and lock screen show the same sentence as Fleet and when it was read.

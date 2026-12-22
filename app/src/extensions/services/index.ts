@@ -455,6 +455,7 @@ export function createServices(options: { now?: () => number } = {}): Extension 
     id: 'services',
     name: 'Services',
     summary: 'Restart named services on machines that run the Pulse helper.',
+    provides: 'controls',
     fields: [
       { key: 'codes', label: 'Pairing lines', placeholder: 'pulse1|host-a|http://192.0.2.10:port|key', help: 'On each machine run "pulse-helper pair" and paste the line it prints.', secret: true, required: true, isList: true },
     ],

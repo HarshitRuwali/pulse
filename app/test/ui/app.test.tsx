@@ -4,11 +4,13 @@ import { act } from 'react'
 import { create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 import { startFakeGrafana, FAKE_GRAFANA_TOKEN } from '../../tools/fake-grafana'
 import { startFakeHelper } from '../../tools/fake-helper'
+import { FAKE_HERMES_TOKEN, startFakeHermes } from '../../tools/fake-hermes'
 import { startFakeProxmox, FAKE_TOKEN_ID, FAKE_TOKEN_SECRET } from '../../tools/fake-proxmox'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const grafana = startFakeGrafana(0)
 const proxmox = startFakeProxmox(0, 30)
+const hermes = startFakeHermes({ port: 0, answerMs: 250 })
 const helper = startFakeHelper({ port: 0, jobMs: 30, machine: 'host-b' })
 let ui: ReactTestRenderer
 
@@ -35,7 +37,7 @@ beforeAll(async () => {
   const { App } = await import('../../src/App')
   await act(async () => { ui = create(<App />, { createNodeMock: () => nativeView }) })
 })
-afterAll(async () => { await act(async () => { ui.unmount() }); grafana.stop(true); proxmox.stop(); helper.stop() })
+afterAll(async () => { await act(async () => { ui.unmount() }); grafana.stop(true); proxmox.stop(); helper.stop(); void hermes.stop() })
 
 test('connects from the first screen', async () => {
   expect(texts()).toContain('your machines, in your pocket.')
@@ -194,6 +196,25 @@ test('holding a chart reads values at that time', async () => {
   await act(async () => { chart?.props['onScrub'](0.25) }); expect(texts()).not.toBe(before); expect(texts()).toMatch(/\d\d:\d\d  \d+(\.\d)?%/)
   await act(async () => { chart?.props['onScrub'](undefined) }); expect(texts()).not.toMatch(/\d\d:\d\d  \d+/); await press('Back')
 })
+test('nothing goes to a Tailscale address over http while Tailscale is off', async () => {
+  const real = globalThis.fetch; let sent = 0
+  globalThis.fetch = (async () => { sent++; return new Response('{}') }) as unknown as typeof fetch
+  try {
+    const error = await store.saveExtension('hermes', { baseURL: 'http://100.64.0.0:9900', token: 'x' }).catch((e: Error) => e)
+    expect((error as Error).message).toContain('Tailscale is off'); expect(sent).toBe(0)
+  } finally { globalThis.fetch = real }
+})
+test('triage: from an alert to Hermes and back with the answer', async () => {
+  await press('alerts'); await press('MemoryAlmostFull'); await press('Let Hermes look into alerts')
+  await type('Address', hermes.address); await type('Token', 'wrong'); await press('Connect'); await until('does not accept this token')
+  await type('Token', FAKE_HERMES_TOKEN); await press('Connect'); await until('Connected to argus'); expect(() => button('Show its machines')).toThrow()
+  await press('Back'); await press('Ask Hermes to look into it'); await until('looking into it'); expect(() => button('Ask')).toThrow()
+  await until('Verdict: can wait'); expect(hermes.questions.length).toBe(1); expect(hermes.questions[0]).toContain('MemoryAlmostFull')
+  // The answer belongs to this alert, and is still there after leaving.
+  await press('Back'); await press('BackupAge'); await until('told to change nothing'); await press('Back'); await press('MemoryAlmostFull'); await until('Verdict: can wait')
+  hermes.setMode('fail'); await press('Ask again'); await until('no answer'); await until('ran out of time'); await press('Back')
+  await press('fleet'); await until('host-a'); expect(texts()).not.toContain('Hermes')
+}, 20000)
 test('sign out returns to setup and leaves no secret', async () => {
   await press('settings'); await until('Sign out'); await press('Sign out'); await press('Yes, sign out')
   expect(texts()).toContain('your machines, in your pocket.'); expect(phone.secrets.size).toBe(0)
@@ -205,7 +226,7 @@ test('demo: the whole app with no server, and starting a machine brings it back 
   await press('host-c'); await until('Wrong machine?'); await press('Start'); await press('hold to start'); await until('done.', 9000)
   await press('Back'); await press('Back'); await act(async () => { store.setRefreshSeconds(10); store.setRefreshSeconds(30) }); await until('things need you.')
   expect(proxmox.log.length).toBe(before); expect(phone.watching).toBeUndefined(); expect(phone.widget).toBeUndefined()
-  await press('settings'); await until('This is example data'); expect(texts()).toContain('example data'); await press('Sign out'); await press('Yes, sign out'); expect(phone.secrets.size).toBe(0)
+  await press('settings'); await until('This is example data'); expect(texts()).toContain('example data'); await press('Sign out'); await press('Yes, sign out'); expect(phone.secrets.size).toBe(0); expect(store.getState().triage).toEqual({})
 }, 20000)
 test('when Grafana is gone, the last answer is shown with its age', async () => {
   await type('Grafana address', `http://localhost:${grafana.port}`); await type('Service account token', FAKE_GRAFANA_TOKEN); await press('Connect'); await until('host-c is down.')
