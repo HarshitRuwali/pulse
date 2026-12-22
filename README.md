@@ -41,8 +41,9 @@ A free Apple account signs the app for 7 days; a paid developer account for a ye
    `instance`).
 
 The token is stored in the iOS Keychain on this device only. App Transport Security
-allows plain `http` only for local network names; use `https` for anything else (for
-example `tailscale serve`, or a reverse proxy whose CA the phone trusts).
+allows plain `http` only to IP addresses, single-word names and `.local` names, and the
+app refuses `http` for any other address. Use `https` for a full name (for example
+`tailscale serve`, or a reverse proxy whose CA the phone trusts).
 
 ## Rules for changes
 

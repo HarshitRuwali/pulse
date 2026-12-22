@@ -43,8 +43,13 @@ struct ConnectionForm: View {
             Text("Grafana")
         } footer: {
             if usesPlainHTTP {
-                Label("This address uses http. The token is sent unencrypted.", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
+                if plainHTTPAllowed {
+                    Label("This address uses http. The token is sent unencrypted.", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                } else {
+                    Label(GrafanaError.insecureHost.localizedDescription, systemImage: "xmark.octagon")
+                        .foregroundStyle(.red)
+                }
             }
         }
         .onAppear(perform: fillFromSettings)
@@ -102,12 +107,17 @@ struct ConnectionForm: View {
         normalisedURL?.scheme?.lowercased() == "http"
     }
 
+    private var plainHTTPAllowed: Bool {
+        AppModel.allowsPlainHTTP(host: normalisedURL?.host() ?? "")
+    }
+
     private var trimmedToken: String {
         token.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var canConnect: Bool {
         guard !isConnecting, let url = normalisedURL else { return false }
+        if usesPlainHTTP && !plainHTTPAllowed { return false }
         // AppModel reuses the saved token only for the same address.
         return !trimmedToken.isEmpty || model.settings?.baseURL == url
     }

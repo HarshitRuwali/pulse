@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Observation
 
 /// App-wide state: the connection settings and the API the views talk to.
@@ -85,6 +86,9 @@ import Observation
         attempt &+= 1
         let myAttempt: Int = attempt
         let url: URL = try AppModel.normalize(baseURL)
+        if url.scheme == "http", !AppModel.allowsPlainHTTP(host: url.host() ?? "") {
+            throw GrafanaError.insecureHost
+        }
         let sameServer: Bool = settings?.baseURL == url
 
         var newToken: String = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -233,6 +237,22 @@ import Observation
             throw GrafanaError.badURL
         }
         return result
+    }
+
+    /// Hosts App Transport Security lets the app reach over plain http, given
+    /// NSAllowsLocalNetworking in Info.plist: IP addresses, unqualified names
+    /// and .local names. Any other name needs https.
+    static func allowsPlainHTTP(host: String) -> Bool {
+        var name: String = host.lowercased()
+        if name.hasPrefix("[") && name.hasSuffix("]") {
+            name = String(name.dropFirst().dropLast())
+        }
+        if name.hasSuffix(".") {
+            name.removeLast()
+        }
+        if name.isEmpty { return false }
+        if IPv4Address(name) != nil || IPv6Address(name) != nil { return true }
+        return !name.contains(".") || name.hasSuffix(".local")
     }
 
     private static func isValidLabelName(_ name: String) -> Bool {

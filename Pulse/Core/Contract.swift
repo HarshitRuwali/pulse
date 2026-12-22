@@ -172,6 +172,7 @@ struct LogLine: Hashable, Sendable, Identifiable {
 enum GrafanaError: Error, LocalizedError, Equatable {
     case notConfigured
     case badURL
+    case insecureHost              // plain http to a name ATS will not allow
     case unauthorized              // 401/403: wrong or under-privileged token
     case http(Int, String)
     case decoding(String)
@@ -182,6 +183,8 @@ enum GrafanaError: Error, LocalizedError, Equatable {
         switch self {
         case .notConfigured: return "Not connected. Add your Grafana address and token in Settings."
         case .badURL: return "That Grafana address is not a valid URL."
+        case .insecureHost:
+            return "iOS allows plain http only to IP addresses, single-word names and .local names. Use https for this address."
         case .unauthorized: return "Grafana refused the token. Check it exists and has the Viewer role."
         case let .http(code, body): return "Grafana answered HTTP \(code). \(body.prefix(200))"
         case let .decoding(what): return "Could not read Grafana's answer: \(what)"
