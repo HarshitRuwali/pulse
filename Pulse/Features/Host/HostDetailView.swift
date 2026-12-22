@@ -55,7 +55,7 @@ struct HostDetailView: View {
         // Each card loads on its own, so they run in parallel and fail separately.
         let selector: String = "\(hostLabel)=\(GrafanaClient.promString(host.name))"
         return VStack(spacing: 16) {
-            ForEach(HostChart.all(selector: selector)) { chart in
+            ForEach(HostChart.all(selector: selector, step: range.step)) { chart in
                 ChartCard(chart: chart, range: range, reloadToken: reloadToken)
             }
         }
@@ -125,9 +125,11 @@ private struct HostChart: Identifiable, Hashable, Sendable {
     let queries: [HostQuery]
     var id: String { title }
 
-    /// `selector` is the inside of the braces, e.g. label="value".
-    static func all(selector sel: String) -> [HostChart] {
-        let cpu: String = "100 * (1 - avg(rate(node_cpu_seconds_total{mode=\"idle\",\(sel)}[5m])))"
+    /// `selector` is the inside of the braces, e.g. label="value". Rates use a
+    /// window of at least one step, so long ranges do not skip the samples between steps.
+    static func all(selector sel: String, step: TimeInterval) -> [HostChart] {
+        let window: String = "\(Swift.max(300, Int(step.rounded(.up))))s"
+        let cpu: String = "100 * (1 - avg(rate(node_cpu_seconds_total{mode=\"idle\",\(sel)}[\(window)])))"
         let memory: String = "100 * (1 - (node_memory_MemAvailable_bytes{\(sel)} / node_memory_MemTotal_bytes{\(sel)}))"
         let diskSelector: String = "mountpoint=\"/\",fstype!~\"tmpfs|overlay\",\(sel)"
         let disk: String = "100 * (1 - (node_filesystem_avail_bytes{\(diskSelector)} / node_filesystem_size_bytes{\(diskSelector)}))"
@@ -140,8 +142,8 @@ private struct HostChart: Identifiable, Hashable, Sendable {
             "tailscale.*", "wg.*",
         ]
         let devices: String = "device!~\"\(virtual.joined(separator: "|"))\",\(sel)"
-        let receive: String = "sum(rate(node_network_receive_bytes_total{\(devices)}[5m]))"
-        let transmit: String = "sum(rate(node_network_transmit_bytes_total{\(devices)}[5m]))"
+        let receive: String = "sum(rate(node_network_receive_bytes_total{\(devices)}[\(window)]))"
+        let transmit: String = "sum(rate(node_network_transmit_bytes_total{\(devices)}[\(window)]))"
 
         return [
             HostChart(title: "CPU", unit: "percent", queries: [HostQuery(expr: cpu, name: "CPU")]),
