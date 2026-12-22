@@ -132,6 +132,8 @@ struct ConnectionForm: View {
             )
             connectedVersion = version
             token = ""
+        } catch is CancellationError {
+            // Signed out, or another connect took over: nothing to report.
         } catch {
             errorMessage = error.localizedDescription
         }

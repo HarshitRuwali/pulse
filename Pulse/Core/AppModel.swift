@@ -36,6 +36,9 @@ import Observation
 
     private let isPreview: Bool
     private var token: String
+    /// Bumped by every connect and sign out. A connect whose number is no longer
+    /// current when its network calls return saves nothing.
+    private var attempt: Int = 0
 
     private static let settingsKey: String = "connectionSettings"
     private static let refreshKey: String = "refreshInterval"
@@ -79,6 +82,8 @@ import Observation
     /// then saves settings (UserDefaults) and token (Keychain). Returns the Grafana version.
     /// An empty token reuses the saved one, but only for the same address.
     func connect(baseURL: URL, token: String, hostLabel: String) async throws -> String {
+        attempt &+= 1
+        let myAttempt: Int = attempt
         let url: URL = try AppModel.normalize(baseURL)
         let sameServer: Bool = settings?.baseURL == url
 
@@ -106,6 +111,7 @@ import Observation
 
         let probe = GrafanaClient(settings: candidate, token: newToken)
         let version: String = try await probe.checkConnection()
+        try checkCurrent(myAttempt)
 
         if candidate.prometheusUID == nil || candidate.lokiUID == nil {
             let found: [DatasourceRef] = try await probe.discoverDatasources()
@@ -115,6 +121,7 @@ import Observation
             if candidate.lokiUID == nil {
                 candidate.lokiUID = found.first(where: { $0.type == "loki" })?.uid
             }
+            try checkCurrent(myAttempt)
         }
 
         if !isPreview {
@@ -129,6 +136,7 @@ import Observation
 
     /// Clears the token and settings.
     func signOut() {
+        attempt &+= 1
         if !isPreview {
             TokenStore.delete()
             UserDefaults.standard.removeObject(forKey: AppModel.settingsKey)
@@ -172,6 +180,13 @@ import Observation
               let names = all[KnownHosts.scope(current)]
         else { return [] }
         return Set(names)
+    }
+
+    /// Throws when sign out or a newer connect has happened since `mine` began.
+    private func checkCurrent(_ mine: Int) throws {
+        if mine != attempt {
+            throw CancellationError()
+        }
     }
 
     private func persistSettings() {
