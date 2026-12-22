@@ -15,6 +15,8 @@ struct DashboardView: View {
     @State private var collapsed: Set<Int> = []
     /// Bumped by each resolveVariables run; an older run stops at its next await.
     @State private var resolveGeneration: Int = 0
+    /// The variable a run is waiting on; nil when every variable is resolved.
+    @State private var pendingIndex: Int?
 
     init(ref: DashboardRef) {
         self.ref = ref
@@ -157,8 +159,10 @@ struct DashboardView: View {
         resolveGeneration &+= 1
         let generation: Int = resolveGeneration
         var failure: Error?
-        var index: Int = start
+        // Take over what an overtaken run had not resolved yet.
+        var index: Int = min(start, pendingIndex ?? start)
         while index < variables.count {
+            pendingIndex = index
             let variable: TemplateVariable = variables[index]
             if let query = variable.query, let request = LabelValuesQuery(query) {
                 let match: String? = request.match.map {
@@ -179,6 +183,7 @@ struct DashboardView: View {
             }
             index += 1
         }
+        pendingIndex = nil
         if !Task.isCancelled && generation == resolveGeneration {
             variableError = failure
         }
