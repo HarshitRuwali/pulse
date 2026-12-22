@@ -105,7 +105,7 @@ struct PanelView: View {
             if series.isEmpty {
                 note("No data")
             } else {
-                SeriesChart(series: series, unit: panel.unit, thresholds: panel.thresholds)
+                SeriesChart(series: series, unit: panel.unit, thresholds: seriesThresholds)
                 partialNote
             }
         } else if values.isEmpty {
@@ -188,10 +188,20 @@ struct PanelView: View {
         }
     }
 
+    private var seriesThresholds: [Threshold] {
+        let numbers: [Double] = series.flatMap { $0.points.map(\.value) }.filter(\.isFinite)
+        return panel.absoluteThresholds(dataMin: numbers.min(), dataMax: numbers.max())
+    }
+
+    private var valueThresholds: [Threshold] {
+        let numbers: [Double] = values.map(\.value).filter(\.isFinite)
+        return panel.absoluteThresholds(dataMin: numbers.min(), dataMax: numbers.max())
+    }
+
     /// Colour of the highest threshold at or below the value.
     private func thresholdColor(_ value: Double) -> Color {
         var result: Color = .primary
-        for threshold in panel.thresholds {
+        for threshold in valueThresholds {
             if let limit = threshold.value, limit > value { continue }
             result = GrafanaColor.color(threshold.color)
         }

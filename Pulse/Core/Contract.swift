@@ -114,6 +114,23 @@ struct Panel: Hashable, Sendable, Identifiable {
     var targets: [PanelTarget]
     var text: String?                // for .text panels
     var rowTitle: String?            // title of the row this panel sits under
+    /// Grafana's thresholds mode "percentage": values are percent of min...max.
+    var thresholdsArePercent: Bool = false
+}
+
+extension Panel {
+    /// Thresholds in data units. Percentage thresholds are placed between the
+    /// panel's min and max, or the data's own range where those are unset.
+    func absoluteThresholds(dataMin: Double?, dataMax: Double?) -> [Threshold] {
+        guard thresholdsArePercent else { return thresholds }
+        guard let low = min ?? dataMin, let high = max ?? dataMax, high >= low else {
+            // No range to scale against: keep only the base colour.
+            return thresholds.filter { $0.value == nil }
+        }
+        return thresholds.map { step in
+            Threshold(value: step.value.map { low + (high - low) * $0 / 100 }, color: step.color)
+        }
+    }
 }
 
 struct Threshold: Hashable, Sendable {

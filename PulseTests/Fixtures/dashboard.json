@@ -14,7 +14,7 @@
       {"id": 1, "type": "timeseries", "title": "CPU", "gridPos": {"x": 0, "y": 0},
        "datasource": {"type": "prometheus", "uid": "example-prom"},
        "fieldConfig": {"defaults": {"unit": "percent", "decimals": 1, "min": 0, "max": 100,
-         "thresholds": {"steps": [{"color": "green", "value": null}, {"color": "red", "value": 90}]}}},
+         "thresholds": {"mode": "percentage", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 90}]}}},
        "targets": [
          {"refId": "A", "expr": "example_metric{host=\"$host\"}", "legendFormat": "{{host}}"},
          {"refId": "B", "expr": "hidden_metric", "hide": true}

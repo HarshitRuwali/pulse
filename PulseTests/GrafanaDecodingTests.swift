@@ -69,6 +69,8 @@ struct GrafanaDecodingTests {
         #expect(cpu.unit == "percent")
         #expect(cpu.thresholds.count == 2)
         #expect(cpu.thresholds.first?.value == nil)
+        #expect(cpu.thresholdsArePercent)
+        #expect(dashboard.panels[2].thresholdsArePercent == false)
         #expect(cpu.targets.count == 1)
         #expect(cpu.targets.first?.datasourceUID == "example-prom")
 
@@ -115,5 +117,33 @@ struct GrafanaDecodingTests {
         #expect(GrafanaClient.promString("host-a") == "\"host-a\"")
         #expect(GrafanaClient.promString("a\"b\\c") == "\"a\\\"b\\\\c\"")
         #expect(GrafanaClient.regexEscape("a.b(c)") == "a\\.b\\(c\\)")
+    }
+}
+
+struct PanelThresholdTests {
+    private func panel(min: Double?, max: Double?, percent: Bool) -> Panel {
+        Panel(id: 1, title: "", kind: .stat, unit: nil, decimals: nil, min: min, max: max,
+              thresholds: [Threshold(value: nil, color: "green"), Threshold(value: 80, color: "red")],
+              targets: [], text: nil, rowTitle: nil, thresholdsArePercent: percent)
+    }
+
+    @Test func absoluteThresholdsAreUnchanged() {
+        let values = panel(min: 0, max: 1000, percent: false).absoluteThresholds(dataMin: 0, dataMax: 10)
+        #expect(values.map(\.value) == [nil, 80])
+    }
+
+    @Test func percentThresholdsUsePanelRange() {
+        let values = panel(min: 0, max: 1000, percent: true).absoluteThresholds(dataMin: 0, dataMax: 10)
+        #expect(values.map(\.value) == [nil, 800])
+    }
+
+    @Test func percentThresholdsFallBackToDataRange() {
+        let values = panel(min: nil, max: nil, percent: true).absoluteThresholds(dataMin: 10, dataMax: 20)
+        #expect(values.map(\.value) == [nil, 18])
+    }
+
+    @Test func percentThresholdsWithoutRangeKeepBase() {
+        let values = panel(min: nil, max: nil, percent: true).absoluteThresholds(dataMin: nil, dataMax: nil)
+        #expect(values.map(\.value) == [nil])
     }
 }

@@ -417,7 +417,8 @@ extension GrafanaClient {
             thresholds: thresholds,
             targets: targets,
             text: text,
-            rowTitle: rowTitle
+            rowTitle: rowTitle,
+            thresholdsArePercent: (thresholdConfig["mode"] as? String) == "percentage"
         )
     }
 
