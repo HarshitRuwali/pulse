@@ -1,0 +1,165 @@
+import { describe, expect, test } from 'bun:test'
+import { isAbort, type HttpRequest, type Transport } from '../../src/core/http'
+import { proxmox } from '../../src/extensions/proxmox'
+import { follow } from '../../src/state/follow'
+import { AppStore, type Secrets, type Storage } from '../../src/state/store'
+
+function memory() {
+  const map = new Map<string, string>()
+  const storage: Storage = { getString: (k) => map.get(k), set: (k, v) => { map.set(k, v) }, remove: (k) => { map.delete(k) } }
+  const vault = new Map<string, string>()
+  const secrets: Secrets = { get: (k) => vault.get(k), set: (k, v) => { vault.set(k, v) }, delete: (k) => { vault.delete(k) } }
+  return { map, vault, storage, secrets }
+}
+function server(sources = [{ uid: 'p1', name: 'A', type: 'prometheus' }, { uid: 'l1', name: 'L', type: 'loki' }]) {
+  const requests: HttpRequest[] = []
+  const transport: Transport = async (request) => {
+    requests.push(request)
+    if (request.url.includes('/api/health')) return { status: 200, body: '{"version":"13.0.0"}' }
+    if (request.url.includes('/api/datasources')) return { status: 200, body: JSON.stringify(sources) }
+    if (request.url.includes('/api2/json/version')) return { status: 200, body: '{"data":{"version":"9.0"}}' }
+    return { status: 200, body: '[]' }
+  }
+  return { transport, requests }
+}
+const SECRET = '11111111-2222-3333-4444-555555555555'
+const pve = { baseURL: 'https://proxmox.example.com:8006', tokenId: 'app@pve!phone', tokenSecret: SECRET, protectedTags: 'critical' }
+
+describe('connection', () => {
+  test('saves the token as a secret only, and survives a restart', async () => {
+    const m = memory(); const s = server()
+    const store = new AppStore({ ...m, ...s })
+    expect(await store.connect('grafana.example.com/', 'tok-1', '')).toBe('13.0.0')
+    expect(store.getState().settings).toEqual({ baseURL: 'https://grafana.example.com', hostLabel: 'host', prometheusUID: 'p1', lokiUID: 'l1' })
+    expect([...m.map.values()].join()).not.toContain('tok-1')
+    const again = new AppStore({ ...m, ...s })
+    expect(again.getState().settings?.baseURL).toBe('https://grafana.example.com')
+    expect(() => again.api).not.toThrow()
+  })
+  test('a blank token is reused only for the same address', async () => {
+    const m = memory(); const s = server(); const store = new AppStore({ ...m, ...s })
+    await store.connect('https://grafana.example.com', 'tok-1', 'host')
+    await store.connect('https://grafana.example.com', '', 'instance')
+    const before = s.requests.length
+    expect(store.connect('https://other.example.com', '', 'host')).rejects.toThrow()
+    expect(s.requests.length).toBe(before)
+  })
+  test('plain http to a full name is refused before anything is sent', () => {
+    const s = server(); const store = new AppStore({ ...memory(), ...s })
+    expect(store.connect('http://grafana.example.com', 't', 'host')).rejects.toThrow('https')
+    expect(s.requests.length).toBe(0)
+  })
+  test('sign out during connect wins', async () => {
+    const m = memory(); const s = server()
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const store = new AppStore({ ...m, transport: async (r) => { await gate; return s.transport(r) } })
+    const pending = store.connect('https://grafana.example.com', 'tok', 'host').catch((e: unknown) => e)
+    store.signOut(); release()
+    expect(isAbort(await pending)).toBe(true)
+    expect(m.vault.size).toBe(0)
+    expect(store.getState().settings).toBeUndefined()
+  })
+  test('a datasource that is gone is replaced on reconnect', async () => {
+    const m = memory()
+    await new AppStore({ ...m, ...server() }).connect('https://grafana.example.com', 't', 'host')
+    const store = new AppStore({ ...m, ...server([{ uid: 'p9', name: 'New', type: 'prometheus' }]) })
+    await store.connect('https://grafana.example.com', '', 'host')
+    expect(store.getState().settings?.prometheusUID).toBe('p9')
+    expect(store.getState().settings?.lokiUID).toBeUndefined()
+  })
+  test('choosing a datasource starts a new connection', async () => {
+    const store = new AppStore({ ...memory(), ...server() })
+    await store.connect('https://grafana.example.com', 't', 'host')
+    const id = store.getState().connectionID
+    store.chooseDatasource({ uid: 'p2', name: 'B', type: 'prometheus' })
+    expect(store.getState().settings?.prometheusUID).toBe('p2')
+    expect(store.getState().connectionID).toBe(id + 1)
+  })
+})
+
+describe('remembered hosts', () => {
+  const host = (name: string) => ({ name, isUp: true, extraLabels: {}, isRemembered: false })
+  test('a silent host stays listed until forgotten', async () => {
+    const store = new AppStore({ ...memory(), ...server() })
+    await store.connect('https://grafana.example.com', 't', 'host')
+    const { settings } = store.getState()
+    store.withKnownHosts([host('host-a'), host('host-b')], settings)
+    expect(store.withKnownHosts([host('host-a')], settings).map((h) => [h.name, h.isUp])).toEqual([['host-a', true], ['host-b', false]])
+    store.forgetHost('host-b')
+    expect(store.withKnownHosts([host('host-a')], settings).length).toBe(1)
+  })
+  test('hosts from another server are not mixed in', async () => {
+    const store = new AppStore({ ...memory(), ...server() })
+    await store.connect('https://grafana.example.com', 't', 'host')
+    store.withKnownHosts([host('old')], { baseURL: 'https://other.example.com', hostLabel: 'host' })
+    expect(store.withKnownHosts([], store.getState().settings)).toEqual([])
+  })
+})
+
+describe('extensions', () => {
+  test('secrets go to the vault, never to storage or state', async () => {
+    const m = memory(); const s = server(); const store = new AppStore({ ...m, ...s })
+    expect(await store.saveExtension('proxmox', pve)).toBe('Proxmox VE 9.0')
+    expect([...m.map.values()].join() + JSON.stringify(store.getState())).not.toContain(SECRET)
+    expect(new AppStore({ ...m, ...s }).session('proxmox')).toBeDefined()
+  })
+  test('a saved secret is never sent to a different address', async () => {
+    const s = server(); const store = new AppStore({ ...memory(), ...s })
+    await store.saveExtension('proxmox', pve)
+    await store.saveExtension('proxmox', { ...pve, tokenSecret: '' })
+    const before = s.requests.length
+    expect(store.saveExtension('proxmox', { ...pve, tokenSecret: '', baseURL: 'https://evil.example.com' })).rejects.toThrow('missing')
+    expect(s.requests.length).toBe(before)
+  })
+  test('a new address drops links made for the old one', async () => {
+    const store = new AppStore({ ...memory(), ...server() })
+    await store.saveExtension('proxmox', pve)
+    store.linkHost('proxmox', 'host-a', 'node-a/qemu/104')
+    await store.saveExtension('proxmox', { ...pve, tokenSecret: '' })
+    expect(store.getState().extensions['proxmox']?.links).toEqual({ 'host-a': 'node-a/qemu/104' })
+    await store.saveExtension('proxmox', { ...pve, baseURL: 'https://two.example.com' })
+    expect(store.getState().extensions['proxmox']?.links).toEqual({})
+  })
+  test('sign out removes every secret', async () => {
+    const m = memory(); const store = new AppStore({ ...m, ...server() })
+    await store.connect('https://grafana.example.com', 't', 'host')
+    await store.saveExtension('proxmox', pve)
+    store.signOut()
+    expect(m.vault.size).toBe(0)
+    expect(store.session('proxmox')).toBeUndefined()
+  })
+  test('settings that fail the check are not saved', () => {
+    const m = memory()
+    const store = new AppStore({ ...m, transport: async () => ({ status: 401, body: '' }) })
+    expect(store.saveExtension('proxmox', pve)).rejects.toThrow()
+    expect(m.vault.size).toBe(0)
+    expect(proxmox.fields.some((f) => f.secret)).toBe(true)
+  })
+})
+
+describe('preferences', () => {
+  test('bad saved values fall back', () => {
+    const m = memory(); m.map.set('refreshSeconds', 'x'); m.map.set('theme', 'x'); m.map.set('settings', '{bad'); m.vault.set('grafana-token', 't')
+    const state = new AppStore({ ...m, ...server() }).getState()
+    expect([state.refreshSeconds, state.theme, state.appearance, state.settings]).toEqual([30, 'orchid', 'system', undefined])
+  })
+})
+
+describe('follow', () => {
+  const sleep = async () => {}
+  test('reports the real result', async () => {
+    let n = 0
+    const poll = async () => (++n < 3 ? { state: 'running' as const } : { state: 'failed' as const, message: 'timeout' })
+    expect(await follow({ id: 'x', poll }, { sleep })).toEqual({ kind: 'failed', message: 'timeout' })
+  })
+  test('keeps going after a poll that could not be read', async () => {
+    let n = 0
+    const poll = async () => { if (++n === 1) throw new Error('no network'); return { state: 'succeeded' as const } }
+    expect(await follow({ id: 'x', poll }, { sleep })).toEqual({ kind: 'succeeded' })
+  })
+  test('never claims success when time runs out', async () => {
+    const out = await follow({ id: 'x', poll: async () => ({ state: 'running' as const }) }, { sleep, timeoutMs: 5000 })
+    expect(out.kind).toBe('unknown')
+  })
+})

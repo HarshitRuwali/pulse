@@ -174,7 +174,7 @@ describe('alert groups', () => {
       alert('p', 'pending'), alert('q', 'normal'),
     ])
     expect(Object.values(groups).map((g) => g.map((a: { name: string }) => a.name)))
-      .toEqual([['b2', 'b10'], ['e', 'n'], ['p'], ['q']])
+      .toEqual([['b2', 'b10'], ['e', 'n'], ['p']])
     expect(['firing', 'error', 'nodata', 'pending', 'normal'].map((s) => needsAttention(s as AlertState)))
       .toEqual([true, true, true, false, false])
   })

@@ -182,30 +182,52 @@ export function parseLoki(body: string): LogLine[] {
 
 // Alerts
 
-export function parseAlerts(body: string): AlertInstance[] {
-  const payload = promData(body)
-  if (!isObject(payload)) throw new GrafanaError('decoding', 'no alert data')
-  const seen = new Map<string, number>()
-  const alerts = objects(payload['alerts']).map((entry): AlertInstance => {
-    const labels = stringMap(entry['labels'])
-    const name = own(labels, 'alertname') ?? 'Alert'
-    const base = name + Object.keys(labels).sort().map((k) => `${k}=${own(labels, k) ?? ''}`).join(',')
-    const count = (seen.get(base) ?? 0) + 1
-    seen.set(base, count)
-    const activeAt = str(entry['activeAt'])
-    const activeSince = activeAt === undefined ? undefined : parseDate(activeAt)
-    const value = str(entry['value'])
-    return {
-      id: count === 1 ? base : `${base}#${count}`,
-      name,
-      state: alertState(str(entry['state']) ?? ''),
-      labels,
-      annotations: stringMap(entry['annotations']),
-      ...(activeSince === undefined ? {} : { activeSince }),
-      ...(value ? { value } : {}),
+/** Reads one or more answers of the rules endpoint. A rule in several answers counts once. */
+export function parseAlertRules(bodies: readonly string[]): AlertInstance[] {
+  const found = new Map<string, AlertInstance>()
+  for (const body of bodies) {
+    const inBody = new Map<string, number>()
+    const payload = promData(body)
+    if (!isObject(payload)) throw new GrafanaError('decoding', 'no alert data')
+    for (const group of objects(payload['groups'])) {
+      for (const rule of objects(group['rules'])) {
+        const instances = objects(rule['alerts']).map(alertInstance).filter((a) => a.state !== 'normal')
+        const health = str(rule['health'])
+        // A rule that cannot run may have no instance to say so.
+        if (instances.length === 0 && (health === 'error' || health === 'nodata')) {
+          instances.push(alertInstance({
+            labels: { ...stringMap(rule['labels']), alertname: str(rule['name']) ?? 'Alert', grafana_folder: str(group['file']) ?? '' },
+            annotations: { ...stringMap(rule['annotations']), ...(str(rule['lastError']) ? { description: str(rule['lastError']) } : {}) },
+            state: health,
+          }))
+        }
+        for (const instance of instances) {
+          const count = (inBody.get(instance.id) ?? 0) + 1
+          inBody.set(instance.id, count)
+          const id = count === 1 ? instance.id : `${instance.id}#${count}`
+          found.set(id, { ...instance, id })
+        }
+      }
     }
-  })
-  return alerts.sort((a, b) => rank(a.state) - rank(b.state) || compareText(a.name, b.name))
+  }
+  return [...found.values()].sort((a, b) => rank(a.state) - rank(b.state) || compareText(a.name, b.name))
+}
+
+function alertInstance(entry: JsonObject): AlertInstance {
+  const labels = stringMap(entry['labels'])
+  const name = own(labels, 'alertname') ?? 'Alert'
+  const activeAt = str(entry['activeAt'])
+  const activeSince = activeAt === undefined ? undefined : parseDate(activeAt)
+  const value = str(entry['value'])
+  return {
+    id: name + Object.keys(labels).sort().map((k) => `${k}=${own(labels, k) ?? ''}`).join(','),
+    name,
+    state: alertState(str(entry['state']) ?? ''),
+    labels,
+    annotations: stringMap(entry['annotations']),
+    ...(activeSince === undefined ? {} : { activeSince }),
+    ...(value ? { value } : {}),
+  }
 }
 
 function rank(state: AlertState): number {

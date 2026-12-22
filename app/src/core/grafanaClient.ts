@@ -6,8 +6,9 @@ import { sortByName } from './compare'
 import { GrafanaError } from './errors'
 import { AbortError, isAbort, type HttpRequest, type HttpResponse, type Transport } from './http'
 import { isObject, own, parseJson, str } from './json'
+import { memoryPercent } from './memory'
 import {
-  jsonObject, parseAlerts, parseDashboard, parseDatasourceList, parseFrontendSettings,
+  jsonObject, parseAlertRules, parseDashboard, parseDatasourceList, parseFrontendSettings,
   parseLabelValues, parseLoki, parsePromResponse, parseSearch, seriesName,
 } from './parsing'
 import type { ConnectionSettings, GrafanaAPI, HostSummary, Sample } from './types'
@@ -150,12 +151,12 @@ export function createGrafanaClient(
   }
 
   async function hosts(signal?: AbortSignal): Promise<HostSummary[]> {
-    const knownQuery = `max by (${label}) (max_over_time(node_uname_info[6h]))`
+    const knownQuery = `max by (${label}) (last_over_time(node_uname_info[30d]))`
     const infoQuery = `max by (${label}, nodename, release, role, os) (max_over_time(node_uname_info[6h]))`
     const presentQuery = `max by (${label}) (node_uname_info)`
     const upQuery = `max by (${label}) (up{${label}!=""})`
     const cpuQuery = `100 * (1 - avg by (${label}) (rate(node_cpu_seconds_total{mode="idle"}[5m])))`
-    const memQuery = `100 * (1 - (sum by (${label}) (node_memory_MemAvailable_bytes) / sum by (${label}) (node_memory_MemTotal_bytes)))`
+    const memQuery = memoryPercent({ by: label })
     const rootFilter = '{mountpoint="/",fstype!~"tmpfs|overlay"}'
     const diskQuery = `100 * (1 - (max by (${label}) (node_filesystem_avail_bytes${rootFilter}) / max by (${label}) (node_filesystem_size_bytes${rootFilter})))`
     const loadQuery = `max by (${label}) (node_load1)`
@@ -296,7 +297,15 @@ export function createGrafanaClient(
     },
 
     async alerts(signal) {
-      return parseAlerts(await get('/api/prometheus/grafana/api/v1/alerts', signal))
+      // The plain alerts endpoint also lists every normal instance: over 1 MB for a
+      // small fleet. Rules can be asked for by state. A Grafana too old for these
+      // filters ignores them and sends everything, which still parses.
+      const path = '/api/prometheus/grafana/api/v1/rules'
+      const [active, broken] = await Promise.all([
+        get(path, signal, ['firing', 'pending', 'recovering', 'error', 'nodata'].map((s): Item => ['state', s])),
+        get(path, signal, [['health', 'error'], ['health', 'nodata']]),
+      ])
+      return parseAlertRules([active, broken])
     },
 
     async searchDashboards(query, signal) {

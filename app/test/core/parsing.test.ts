@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { GrafanaError } from '../../src/core/errors'
 import {
-  parseAlerts, parseDashboard, parseDatasourceList, parseDate, parseFrontendSettings, parseLabelValues,
+  parseAlertRules, parseDashboard, parseDatasourceList, parseDate, parseFrontendSettings, parseLabelValues,
   parseLoki, parsePromResponse, parseSearch,
 } from '../../src/core/parsing'
 import alerts from './fixtures/alerts.json'
@@ -49,17 +49,25 @@ describe('decoding', () => {
     expect(lines.map((l) => l.line)).toEqual(['b', 'a'])
   })
 
-  test('alerts', () => {
-    const found = parseAlerts(body(alerts))
-    expect(found.map((a) => a.name)).toEqual(['Down', 'Waiting', 'Quiet', 'Silent'])
-    expect(found.map((a) => a.state)).toEqual(['firing', 'pending', 'normal', 'nodata'])
+  const rules = (...list: object[]) => body({ data: { groups: [{ file: 'Folder', rules: list }] } })
+
+  test('alerts: instances of rules, without the normal ones', () => {
+    const found = parseAlertRules([rules({ name: 'r', health: 'ok', alerts: alerts.data.alerts })])
+    expect(found.map((a) => [a.name, a.state])).toEqual([['Down', 'firing'], ['Waiting', 'pending'], ['Silent', 'nodata']])
     expect(found[0]?.activeSince).toBe(Date.UTC(2030, 0, 1, 10, 0, 0, 123))
     expect(found[2]?.activeSince).toBeUndefined()
-    expect(found[2]?.value).toBeUndefined()
   })
 
-  test('alert ids are unique', () => {
-    const found = parseAlerts(body({ data: { alerts: [{ labels: { a: '1' } }, { labels: { a: '1' } }] } }))
+  test('a broken rule with no instance still shows, with its error', () => {
+    const [only] = parseAlertRules([rules({ name: 'Bad', health: 'error', lastError: 'no such metric' })])
+    expect([only?.name, only?.state, only?.annotations['description']]).toEqual(['Bad', 'error', 'no such metric'])
+  })
+
+  test('a rule in both answers counts once; twins in one answer keep unique ids', () => {
+    const twin = { labels: { alertname: 'A', a: '1' }, state: 'Alerting' }
+    const answer = rules({ name: 'A', health: 'ok', alerts: [twin, twin] })
+    const found = parseAlertRules([answer, answer])
+    expect(found.length).toBe(2)
     expect(new Set(found.map((a) => a.id)).size).toBe(2)
   })
 
@@ -122,7 +130,7 @@ describe('decoding', () => {
 
 describe('malformed JSON', () => {
   const parsers = [
-    parsePromResponse, parseLoki, parseAlerts, parseDashboard, parseSearch, parseLabelValues,
+    parsePromResponse, parseLoki, (b: string) => parseAlertRules([b]), parseDashboard, parseSearch, parseLabelValues,
     parseDatasourceList, parseFrontendSettings,
   ]
   const inputs = [

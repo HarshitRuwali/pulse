@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "pulsekit"
+  ],
+  "apple": {
+    "moduleName": "PulseKit"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "pulsekit"
+    ],
+    "cxxLibName": "PulseKit"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

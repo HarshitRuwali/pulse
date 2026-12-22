@@ -11,7 +11,6 @@ export interface AlertGroups {
   /** Rules that cannot evaluate: as worth a look as a firing alert. */
   broken: AlertInstance[]
   pending: AlertInstance[]
-  other: AlertInstance[]
 }
 
 export function groupAlerts(alerts: readonly AlertInstance[]): AlertGroups {
@@ -20,6 +19,5 @@ export function groupAlerts(alerts: readonly AlertInstance[]): AlertGroups {
     firing: pick((s) => s === 'firing'),
     broken: pick((s) => needsAttention(s) && s !== 'firing'),
     pending: pick((s) => s === 'pending'),
-    other: pick((s) => s === 'normal'),
   }
 }

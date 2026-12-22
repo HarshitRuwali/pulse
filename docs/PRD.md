@@ -51,14 +51,14 @@ runtime:
 | Datasources | `/api/datasources`, falling back to `/api/frontend/settings` |
 | Metrics | `/api/datasources/proxy/uid/<prometheus>/api/v1/query`, `query_range`, label values |
 | Logs | `/api/datasources/proxy/uid/<loki>/loki/api/v1/query_range` |
-| Alerts | `/api/prometheus/grafana/api/v1/alerts` |
+| Alerts | `/api/prometheus/grafana/api/v1/rules`, asking only for firing, pending and broken rules |
 | Dashboards | `/api/search?type=dash-db`, `/api/dashboards/uid/<uid>` |
 
 Hosts are the values of one Prometheus label (`host` by default, configurable, e.g.
-`instance`) on `node_uname_info` over the last 6 h. A host is up while it still reports that
+`instance`) on `node_uname_info` over the last 30 days. A host is up while it still reports that
 metric and its `up` series are not all 0, so one failed side exporter does not mark it down.
 The app remembers every host it has seen, per server and host label, so a host that has been
-silent for longer than 6 h stays on the Fleet screen as "Not reporting" until it is forgotten
+silent for longer than that stays on the Fleet screen as "Not reporting" until it is forgotten
 with a swipe. Signing out forgets them all.
 
 Settings (Grafana URL, host label, datasource choice, refresh interval, appearance) live in

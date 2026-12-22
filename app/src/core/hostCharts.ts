@@ -1,6 +1,7 @@
 // The charts of one host's page.
 
 import { promString } from './grafanaClient'
+import { memoryPercent } from './memory'
 
 export interface HostQuery { expr: string; name: string }
 export interface HostChart { title: string; unit: string; queries: HostQuery[] }
@@ -27,7 +28,7 @@ const VIRTUAL_DEVICES = [
 export function hostCharts(selector: string, stepSeconds: number): HostChart[] {
   const window = `${Math.max(300, Math.ceil(stepSeconds))}s`
   const cpu = `100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle",${selector}}[${window}])))`
-  const memory = `100 * (1 - (node_memory_MemAvailable_bytes{${selector}} / node_memory_MemTotal_bytes{${selector}}))`
+  const memory = memoryPercent({ selector })
   const diskSelector = `mountpoint="/",fstype!~"tmpfs|overlay",${selector}`
   const disk = `100 * (1 - (node_filesystem_avail_bytes{${diskSelector}} / node_filesystem_size_bytes{${diskSelector}}))`
   const devices = `device!~"${VIRTUAL_DEVICES}",${selector}`

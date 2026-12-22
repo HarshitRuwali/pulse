@@ -1,5 +1,6 @@
 # Personal build settings (team ID, bundle prefix)
 Config/Local.xcconfig
+app/Config/Local.xcconfig
 
 # Xcode
 build/

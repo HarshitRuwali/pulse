@@ -120,7 +120,7 @@ describe('network', () => {
 
 const fleet = (r: HttpRequest): [number, string] => {
   const query = field(r, 'query') ?? ''
-  if (query.includes('max_over_time(node_uname_info') && !query.includes('nodename')) {
+  if (query.includes('last_over_time(node_uname_info') && !query.includes('nodename')) {
     return [200, vector([['host-a', '1'], ['host-b', '1'], ['host-c', '1']])]
   }
   if (query === 'max by (host) (node_uname_info)') return [200, vector([['host-a', '1'], ['host-b', '1']])]
@@ -141,7 +141,7 @@ describe('hosts', () => {
   test('failing side queries do not fail the list', async () => {
     const { client } = stub((r) => {
       const query = field(r, 'query') ?? ''
-      return query.includes('max_over_time(node_uname_info') && !query.includes('nodename')
+      return query.includes('last_over_time(node_uname_info') && !query.includes('nodename')
         ? [200, vector([['host-a', '1']])]
         : [500, 'no']
     })
