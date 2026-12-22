@@ -34,7 +34,7 @@ struct SettingsView: View {
                         }
                         Button("Cancel", role: .cancel) {}
                     } message: {
-                        Text("The saved address and token are removed from this device.")
+                        Text("The saved address, token and remembered hosts are removed from this device.")
                     }
                 }
             }
@@ -43,8 +43,9 @@ struct SettingsView: View {
                 await load()
             }
             .refreshable { await load() }
-            .onChange(of: model.connectionID) {
-                // Nothing shown may come from the previous server.
+            .onChange(of: model.settings?.baseURL) {
+                // Nothing shown may come from the previous server. Choosing another
+                // datasource on the same server keeps the list in place.
                 version = nil
                 datasources = []
                 loadError = nil
