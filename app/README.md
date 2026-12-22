@@ -41,11 +41,11 @@ Pulse needs an API token that may see guests and change their power state, and n
 root on a Proxmox node:
 
 ```bash
-pveum role add PulseOperator -privs "VM.Audit VM.PowerMgmt"
+pveum role add PulseOperator --privs "VM.Audit VM.PowerMgmt"
 pveum user add pulse@pve --comment "Pulse phone app"
 pveum user token add pulse@pve phone --privsep 1
-pveum acl modify /vms -user pulse@pve -role PulseOperator
-pveum acl modify /vms -token 'pulse@pve!phone' -role PulseOperator
+pveum acl modify /vms --users pulse@pve --roles PulseOperator
+pveum acl modify /vms --tokens 'pulse@pve!phone' --roles PulseOperator
 ```
 
 The third command prints the secret once. In the app: Settings, Proxmox VE, with the token ID
