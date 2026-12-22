@@ -1,0 +1,6 @@
+{"status":"success","data":{"alerts":[
+  {"labels":{"alertname":"Quiet"},"annotations":{},"state":"Normal (MissingSeries)","activeAt":"0001-01-01T00:00:00Z","value":""},
+  {"labels":{"alertname":"Waiting","host":"nas"},"annotations":{},"state":"Pending","activeAt":"2030-01-01T10:00:00Z","value":"91"},
+  {"labels":{"alertname":"Down","host":"pi-1","severity":"critical"},"annotations":{"summary":"pi-1 is down"},"state":"Alerting","activeAt":"2030-01-01T10:00:00.123456789+00:00","value":"0"},
+  {"labels":{"alertname":"Silent"},"state":"NoData"}
+]}}
