@@ -14,6 +14,7 @@ struct PulseApp: App {
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    /// Firing, error and no-data alerts.
     @State private var firingCount: Int = 0
 
     var body: some View {
@@ -51,7 +52,7 @@ struct RootView: View {
         while !Task.isCancelled {
             // Errors are ignored here; the Alerts screen shows them.
             if let alerts = try? await model.api.alerts() {
-                firingCount = alerts.filter { $0.state == .firing }.count
+                firingCount = alerts.filter { $0.state.needsAttention }.count
             }
             try? await Task.sleep(for: .seconds(max(model.refreshInterval, 5)))
         }

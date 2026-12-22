@@ -70,6 +70,11 @@ struct Sample: Hashable, Sendable, Identifiable {
 
 enum AlertState: String, Codable, Sendable, CaseIterable {
     case firing, pending, normal, nodata = "nodata", error
+
+    /// Counted on the Alerts tab badge: firing, or the rule cannot evaluate.
+    var needsAttention: Bool {
+        self == .firing || self == .error || self == .nodata
+    }
 }
 
 struct AlertInstance: Hashable, Sendable, Identifiable {
