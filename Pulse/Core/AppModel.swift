@@ -35,6 +35,14 @@ import Observation
         }
     }
 
+    /// Light, dark or the system's choice. Kept on sign out, like the refresh interval.
+    var appearance: Appearance {
+        didSet {
+            guard !isPreview else { return }
+            UserDefaults.standard.set(appearance.rawValue, forKey: AppModel.appearanceKey)
+        }
+    }
+
     private let isPreview: Bool
     private var token: String
     /// Bumped by every connect and sign out. A connect whose number is no longer
@@ -43,6 +51,7 @@ import Observation
 
     private static let settingsKey: String = "connectionSettings"
     private static let refreshKey: String = "refreshInterval"
+    private static let appearanceKey: String = "appearance"
     private static let knownHostsKey: String = "knownHosts"
     private static let defaultRefresh: TimeInterval = 30
 
@@ -63,6 +72,7 @@ import Observation
             self.api = NotConfiguredAPI()
         }
         self.refreshInterval = storedRefresh > 0 ? storedRefresh : AppModel.defaultRefresh
+        self.appearance = defaults.string(forKey: AppModel.appearanceKey).flatMap(Appearance.init) ?? .system
         self.settings = storedSettings
         self.knownHosts = AppModel.loadKnownHosts(for: storedSettings)
     }
@@ -73,6 +83,7 @@ import Observation
         self.token = ""
         self.api = api
         self.refreshInterval = AppModel.defaultRefresh
+        self.appearance = .system
         self.settings = URL(string: "https://grafana.example.com").map { url in
             ConnectionSettings(baseURL: url, hostLabel: "host",
                                prometheusUID: "preview-prom", lokiUID: "preview-loki")

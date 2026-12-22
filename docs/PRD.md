@@ -59,8 +59,8 @@ The app remembers every host it has seen, per server and host label, so a host t
 silent for longer than 6 h stays on the Fleet screen as "Not reporting" until it is forgotten
 with a swipe. Signing out forgets them all.
 
-Settings (Grafana URL, host label, datasource choice, refresh interval) live in
-UserDefaults. Connect picks the default Prometheus and Loki datasources, keeps an earlier
+Settings (Grafana URL, host label, datasource choice, refresh interval, appearance) live in
+UserDefaults. Appearance is System by default, or always light or dark. Connect picks the default Prometheus and Loki datasources, keeps an earlier
 choice while Grafana still lists it, and Settings lets the user pick another. The token lives
 in the Keychain, readable only on this device after first unlock, and is never put in a URL
 or a log.

@@ -19,6 +19,7 @@ struct SettingsView: View {
                 datasourceSection
                 ConnectionForm()
                 refreshSection
+                appearanceSection
                 Section {
                     NavigationLink("Explore logs") {
                         LogQueryView()
@@ -123,6 +124,18 @@ struct SettingsView: View {
             Stepper(value: $bindable.refreshInterval, in: 10...300, step: 10) {
                 Text("Every \(Int(model.refreshInterval)) s")
             }
+        }
+    }
+
+    private var appearanceSection: some View {
+        @Bindable var bindable = model
+        return Section("Appearance") {
+            Picker("Appearance", selection: $bindable.appearance) {
+                ForEach(Appearance.allCases) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
         }
     }
 

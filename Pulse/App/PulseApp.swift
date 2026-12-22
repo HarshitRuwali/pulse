@@ -8,6 +8,7 @@ struct PulseApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
+                .preferredColorScheme(model.appearance.colorScheme)
         }
     }
 }
