@@ -1,0 +1,196 @@
+import Foundation
+import Observation
+
+/// App-wide state: the connection settings and the API the views talk to.
+@MainActor @Observable final class AppModel {
+    var settings: ConnectionSettings? {
+        didSet {
+            guard !isPreview, settings != oldValue else { return }
+            persistSettings()
+            rebuildAPI()
+        }
+    }
+
+    var api: any GrafanaAPI
+
+    var isConfigured: Bool { settings != nil }
+
+    /// Seconds between refreshes of a visible screen.
+    var refreshInterval: TimeInterval {
+        didSet {
+            guard !isPreview else { return }
+            UserDefaults.standard.set(refreshInterval, forKey: AppModel.refreshKey)
+        }
+    }
+
+    private let isPreview: Bool
+    private var token: String
+
+    private static let settingsKey: String = "connectionSettings"
+    private static let refreshKey: String = "refreshInterval"
+    private static let defaultRefresh: TimeInterval = 30
+
+    init() {
+        let defaults = UserDefaults.standard
+        let storedToken: String = TokenStore.load() ?? ""
+        var storedSettings: ConnectionSettings? = nil
+        if !storedToken.isEmpty, let data = defaults.data(forKey: AppModel.settingsKey) {
+            storedSettings = try? JSONDecoder().decode(ConnectionSettings.self, from: data)
+        }
+        let storedRefresh: Double = defaults.double(forKey: AppModel.refreshKey)
+
+        self.isPreview = false
+        self.token = storedToken
+        if let stored = storedSettings {
+            self.api = GrafanaClient(settings: stored, token: storedToken)
+        } else {
+            self.api = NotConfiguredAPI()
+        }
+        self.refreshInterval = storedRefresh > 0 ? storedRefresh : AppModel.defaultRefresh
+        self.settings = storedSettings
+    }
+
+    /// Configured and in memory only, for previews. Nothing is read or written.
+    init(preview api: any GrafanaAPI) {
+        self.isPreview = true
+        self.token = ""
+        self.api = api
+        self.refreshInterval = AppModel.defaultRefresh
+        self.settings = URL(string: "https://grafana.example.com").map { url in
+            ConnectionSettings(baseURL: url, hostLabel: "host",
+                               prometheusUID: "preview-prom", lokiUID: "preview-loki")
+        }
+    }
+
+    /// Validates by calling checkConnection(), discovers datasources when the UIDs are nil,
+    /// then saves settings (UserDefaults) and token (Keychain). Returns the Grafana version.
+    /// An empty token reuses the saved one, but only for the same address.
+    func connect(baseURL: URL, token: String, hostLabel: String) async throws -> String {
+        let url: URL = try AppModel.normalize(baseURL)
+        let sameServer: Bool = settings?.baseURL == url
+
+        var newToken: String = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if newToken.isEmpty && sameServer {
+            newToken = self.token
+        }
+        if newToken.isEmpty {
+            throw GrafanaError.unauthorized
+        }
+
+        var label: String = hostLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if label.isEmpty {
+            label = "host"
+        }
+        guard AppModel.isValidLabelName(label) else {
+            throw GrafanaError.query("The host label may only use letters, digits and underscores.")
+        }
+
+        var candidate = ConnectionSettings(baseURL: url, hostLabel: label)
+        if sameServer {
+            candidate.prometheusUID = settings?.prometheusUID
+            candidate.lokiUID = settings?.lokiUID
+        }
+
+        let probe = GrafanaClient(settings: candidate, token: newToken)
+        let version: String = try await probe.checkConnection()
+
+        if candidate.prometheusUID == nil || candidate.lokiUID == nil {
+            let found: [DatasourceRef] = try await probe.discoverDatasources()
+            if candidate.prometheusUID == nil {
+                candidate.prometheusUID = found.first(where: { $0.type == "prometheus" })?.uid
+            }
+            if candidate.lokiUID == nil {
+                candidate.lokiUID = found.first(where: { $0.type == "loki" })?.uid
+            }
+        }
+
+        if !isPreview {
+            try TokenStore.save(newToken)
+        }
+        self.token = newToken
+        self.settings = candidate
+        // Set explicitly: a new token with unchanged settings must still take effect.
+        self.api = GrafanaClient(settings: candidate, token: newToken)
+        return version
+    }
+
+    /// Clears the token and settings.
+    func signOut() {
+        if !isPreview {
+            TokenStore.delete()
+            UserDefaults.standard.removeObject(forKey: AppModel.settingsKey)
+        }
+        token = ""
+        settings = nil
+        api = NotConfiguredAPI()
+    }
+
+    private func persistSettings() {
+        let defaults = UserDefaults.standard
+        if let current = settings, let data = try? JSONEncoder().encode(current) {
+            defaults.set(data, forKey: AppModel.settingsKey)
+        } else {
+            defaults.removeObject(forKey: AppModel.settingsKey)
+        }
+    }
+
+    private func rebuildAPI() {
+        if let current = settings, !token.isEmpty {
+            api = GrafanaClient(settings: current, token: token)
+        } else {
+            api = NotConfiguredAPI()
+        }
+    }
+
+    /// Adds https when no scheme was typed, drops trailing slashes, query, fragment and userinfo.
+    private static func normalize(_ url: URL) throws -> URL {
+        var text: String = url.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.contains("://") {
+            text = "https://" + text
+        }
+        guard var parts = URLComponents(string: text),
+              let scheme = parts.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = parts.host, !host.isEmpty
+        else {
+            throw GrafanaError.badURL
+        }
+        parts.scheme = scheme
+        parts.user = nil
+        parts.password = nil
+        parts.query = nil
+        parts.fragment = nil
+        var path: String = parts.percentEncodedPath
+        while path.hasSuffix("/") {
+            path.removeLast()
+        }
+        parts.percentEncodedPath = path
+        guard let result = parts.url else {
+            throw GrafanaError.badURL
+        }
+        return result
+    }
+
+    private static func isValidLabelName(_ name: String) -> Bool {
+        let pattern: String = "^[A-Za-z_][A-Za-z0-9_]*$"
+        return name.range(of: pattern, options: .regularExpression) != nil
+    }
+}
+
+/// Stands in until a connection is set up.
+private struct NotConfiguredAPI: GrafanaAPI {
+    func checkConnection() async throws -> String { throw GrafanaError.notConfigured }
+    func discoverDatasources() async throws -> [DatasourceRef] { throw GrafanaError.notConfigured }
+    func hosts() async throws -> [HostSummary] { throw GrafanaError.notConfigured }
+    func promInstant(_ query: String, at: Date?) async throws -> [Sample] { throw GrafanaError.notConfigured }
+    func promRange(_ query: String, start: Date, end: Date, step: TimeInterval) async throws -> [Series] {
+        throw GrafanaError.notConfigured
+    }
+    func promLabelValues(label: String, match: String?) async throws -> [String] { throw GrafanaError.notConfigured }
+    func lokiRange(_ query: String, start: Date, end: Date, limit: Int) async throws -> [LogLine] {
+        throw GrafanaError.notConfigured
+    }
+    func alerts() async throws -> [AlertInstance] { throw GrafanaError.notConfigured }
+    func searchDashboards(query: String?) async throws -> [DashboardRef] { throw GrafanaError.notConfigured }
+    func dashboard(uid: String) async throws -> Dashboard { throw GrafanaError.notConfigured }
+}
