@@ -53,15 +53,17 @@ runtime:
 | Dashboards | `/api/search?type=dash-db`, `/api/dashboards/uid/<uid>` |
 
 Hosts are the values of one Prometheus label (`host` by default, configurable, e.g.
-`instance`) on `node_uname_info` over the last 6 h. A host is up while it still reports that metric and
-at least one of its `up` series is 1, so one failed side exporter does not mark it down. The app remembers every host it has seen, per server and
-host label, so a host that has been silent for longer than 6 h stays on the Fleet screen as
-"Not reporting" until it is forgotten with a swipe.
+`instance`) on `node_uname_info` over the last 6 h. A host is up while it still reports that
+metric and its `up` series are not all 0, so one failed side exporter does not mark it down.
+The app remembers every host it has seen, per server and host label, so a host that has been
+silent for longer than 6 h stays on the Fleet screen as "Not reporting" until it is forgotten
+with a swipe. Signing out forgets them all.
 
 Settings (Grafana URL, host label, datasource choice, refresh interval) live in
 UserDefaults. Connect picks the default Prometheus and Loki datasources, keeps an earlier
-choice while Grafana still lists it, and Settings lets the user pick another. The token lives in the Keychain, readable only on this device after first
-unlock, and is never put in a URL or a log.
+choice while Grafana still lists it, and Settings lets the user pick another. The token lives
+in the Keychain, readable only on this device after first unlock, and is never put in a URL
+or a log.
 
 ## Requirements that hold for every version
 
