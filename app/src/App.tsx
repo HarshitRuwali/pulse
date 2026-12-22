@@ -3,6 +3,7 @@ import { isLiquidGlassSupported, LiquidGlassView } from 'nitro-ui-glass'
 import { createStackNavigator, NavigationContainer } from 'nitro-ui-navigation'
 import { useSafeAreaInsets, View } from 'nitro-ui-renderer'
 import { needsAttention } from './core/alerts'
+import { alertKey } from './core/parsing'
 import { AlertPage, Alerts } from './screens/Alerts'
 import { Board, Boards } from './screens/Boards'
 import { ActionPage, LinkPage } from './screens/Controls'
@@ -11,7 +12,8 @@ import { Host } from './screens/Host'
 import { Logs, LogsPage } from './screens/Logs'
 import { useNav, type Routes } from './screens/routes'
 import { ExtensionPage, Settings, Setup } from './screens/Settings'
-import { useAppState, useLoad } from './state/hooks'
+import { kit } from './state/device'
+import { useAppState, useForeground, useLoad } from './state/hooks'
 import { rgba } from './theme/themes'
 import { Icon } from './ui/parts'
 import { Press } from './ui/press'
@@ -34,6 +36,8 @@ function Home() {
   const isConnected = useAppState((s) => s.settings !== undefined)
   const [tab, setTab] = useState<Tab>('fleet')
   useEffect(() => { if (!isConnected) setTab('fleet') }, [isConnected])
+  const isForeground = useForeground()
+  useEffect(() => { if (isForeground && kit.takeOpenedFromNotification()) setTab('alerts') }, [isForeground])
   if (!isConnected) return <Setup />
   const Screen = { fleet: Fleet, alerts: Alerts, boards: Boards, logs: Logs }[tab]
   return (
@@ -50,7 +54,11 @@ function Dock({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) => void }) {
   const { p, hairline, scheme } = useTheme()
   const insets = useSafeAreaInsets()
   const alerts = useLoad('alerts', (api, signal) => api.alerts(signal))
-  const attention = alerts.data?.filter((a) => needsAttention(a.state)).length ?? 0
+  const urgent = alerts.data?.filter((a) => needsAttention(a.state))
+  const attention = urgent?.length ?? 0
+  useEffect(() => {
+    if (urgent) kit.markAlertsSeen(urgent.map((a) => alertKey(a.name, a.labels)), urgent.map((a) => a.name))
+  }, [alerts.data])
   const glass = {
     // Before iOS 26 there is no glass, so the surface is nearly opaque instead.
     ...(isLiquidGlassSupported ? { tintColor: rgba(p.surface, 0.45) } : {}),
@@ -88,7 +96,15 @@ function Dock({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) => void }) {
   )
 }
 
+/** Keeps the background check pointed at the current server, and off after sign out. */
+function useAlertWatch() {
+  const address = useAppState((s) => (s.notifies ? s.settings?.baseURL : undefined))
+  const label = useAppState((s) => s.settings?.hostLabel) ?? 'host'
+  useEffect(() => { kit.watchAlerts(address, label) }, [address, label])
+}
+
 export function App() {
+  useAlertWatch()
   // Signing out or switching server closes every open page of the old one.
   const isConnected = useAppState((s) => s.settings !== undefined)
   const server = useAppState((s) => s.settings?.baseURL)

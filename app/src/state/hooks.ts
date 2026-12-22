@@ -37,7 +37,7 @@ function useFocused(): boolean {
   }, [navigation])
   return focused
 }
-function useForeground(): boolean {
+export function useForeground(): boolean {
   const [active, setActive] = useState(() => Application.state !== 'background')
   useEffect(() => {
     const subscription = Application.addOnStateChangedListener((state) => { setActive(state !== 'background') })

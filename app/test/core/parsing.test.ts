@@ -49,6 +49,11 @@ describe('decoding', () => {
     expect(lines.map((l) => l.line)).toEqual(['b', 'a'])
   })
 
+  test('loki drops terminal colours and keeps tabs', () => {
+    const lines = parseLoki(body({ data: { result: [{ values: [['1700000000000000001', '\u001b[36mINFO\u001b[39m\tok\r']] }] } }))
+    expect(lines[0]?.line).toBe('INFO\tok')
+  })
+
   const rules = (...list: object[]) => body({ data: { groups: [{ file: 'Folder', rules: list }] } })
 
   test('alerts: instances of rules, without the normal ones', () => {

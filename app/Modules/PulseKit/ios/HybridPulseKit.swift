@@ -3,6 +3,7 @@ internal import LocalAuthentication
 internal import NitroModules
 internal import Security
 internal import UIKit
+internal import UserNotifications
 
 final class HybridPulseKit: HybridPulseKitSpec {
   private func query(_ key: String) -> [String: Any] {
@@ -84,6 +85,66 @@ final class HybridPulseKit: HybridPulseKitSpec {
 
   func announce(message: String) throws {
     UIAccessibility.post(notification: .announcement, argument: message)
+  }
+
+  // MARK: - Background alert checks. The keys are shared with AlertWatch.swift.
+
+  func notificationPermission() throws -> any Promise<NotificationPermission> {
+    let promise: any Promise<NotificationPermission> = .pending()
+    UNUserNotificationCenter.current().getNotificationSettings { settings in
+      let result: NotificationPermission
+      switch settings.authorizationStatus {
+      case .authorized, .provisional, .ephemeral: result = .on
+      case .notDetermined: result = .undecided
+      default: result = .off
+      }
+      DispatchQueue.main.async { promise.resolve(result: result) }
+    }
+    return promise
+  }
+
+  func requestNotifications() throws -> any Promise<NotificationPermission> {
+    let promise: any Promise<NotificationPermission> = .pending()
+    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+      DispatchQueue.main.async { promise.resolve(result: granted ? .on : .off) }
+    }
+    return promise
+  }
+
+  func watchAlerts(address: String?, hostLabel: String) throws {
+    let defaults = UserDefaults.standard
+    guard defaults.string(forKey: "alertWatch.address") != address || address == nil else {
+      defaults.set(hostLabel, forKey: "alertWatch.hostLabel")
+      return
+    }
+    // Another server, or none: what was known about the old one means nothing.
+    for key in ["address", "hostLabel", "known", "lastCheck", "opened"] {
+      defaults.removeObject(forKey: "alertWatch." + key)
+    }
+    guard let address else {
+      UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+      UNUserNotificationCenter.current().setBadgeCount(0)
+      return
+    }
+    defaults.set(address, forKey: "alertWatch.address")
+    defaults.set(hostLabel, forKey: "alertWatch.hostLabel")
+  }
+
+  func markAlertsSeen(ids: [String], names: [String]) throws {
+    let defaults = UserDefaults.standard
+    guard defaults.string(forKey: "alertWatch.address") != nil else { return }
+    defaults.set(Dictionary(zip(ids, names), uniquingKeysWith: { first, _ in first }), forKey: "alertWatch.known")
+    UNUserNotificationCenter.current().setBadgeCount(ids.count)
+  }
+
+  var lastAlertCheck: Double? {
+    let time = UserDefaults.standard.double(forKey: "alertWatch.lastCheck")
+    return time > 0 ? time : nil
+  }
+
+  func takeOpenedFromNotification() throws -> Bool {
+    defer { UserDefaults.standard.removeObject(forKey: "alertWatch.opened") }
+    return UserDefaults.standard.bool(forKey: "alertWatch.opened")
   }
 
   var reduceMotion: Bool {

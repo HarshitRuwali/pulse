@@ -21,7 +21,8 @@ function age(since: number | undefined): string {
   return since === undefined || since > Date.now() ? '' : format((Date.now() - since) / 1000, 'dtdurations', 0)
 }
 
-export function AlertRows({ alerts }: { alerts: AlertInstance[] }) {
+/** `onHost`: the list is on a machine's own page, so its name is left out. */
+export function AlertRows({ alerts, onHost = false }: { alerts: AlertInstance[]; onHost?: boolean }) {
   const nav = useNav()
   const color = useAlertColor()
   const hostLabel = useAppState((s) => s.settings?.hostLabel) ?? 'host'
@@ -31,7 +32,7 @@ export function AlertRows({ alerts }: { alerts: AlertInstance[] }) {
         <View key={alert.id}>
           {i > 0 ? <Divider /> : undefined}
           <Row title={alert.name} dot={color(alert)} value={age(alert.activeSince)}
-            subtitle={[alert.labels[hostLabel], alert.annotations['summary']].filter(Boolean).join(' · ')}
+            subtitle={[onHost ? undefined : alert.labels[hostLabel], alert.annotations['summary']].filter(Boolean).join(' · ')}
             onPress={() => { nav.push('Alert', { alert }) }} />
         </View>
       ))}

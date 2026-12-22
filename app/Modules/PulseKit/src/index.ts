@@ -5,7 +5,7 @@ import { NativeChart, type ChartLine, type ChartRule } from './specs/NativeChart
 import { NativeField } from './specs/NativeField.nitro'
 import { NativeTouchable } from './specs/NativeTouchable.nitro'
 
-export { PulseKit, type AuthResult, type HapticKind } from './specs/PulseKit.nitro'
+export { PulseKit, type AuthResult, type HapticKind, type NotificationPermission } from './specs/PulseKit.nitro'
 export type { NativeField as FieldRef } from './specs/NativeField.nitro'
 export type { ChartLine, ChartRule }
 

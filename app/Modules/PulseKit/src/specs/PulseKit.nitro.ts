@@ -6,6 +6,9 @@ export type HapticKind = 'light' | 'selection' | 'success' | 'warning' | 'error'
 /** `unavailable` means the phone has no passcode, so nobody can be checked. */
 export type AuthResult = 'ok' | 'cancelled' | 'failed' | 'unavailable'
 
+/** `undecided` means iOS has not asked yet. */
+export type NotificationPermission = 'on' | 'off' | 'undecided'
+
 /** Phone services the app needs and NitroUI does not provide. */
 @iOS({ language: 'swift', implementation: { className: 'HybridPulseKit' } })
 export declare class PulseKit extends HybridObject {
@@ -23,4 +26,17 @@ export declare class PulseKit extends HybridObject {
   /** Speaks a message to VoiceOver users. */
   announce(message: string): void
   readonly reduceMotion: boolean
+
+  // Background alert checks. AlertWatch.swift in the app target does the work.
+  notificationPermission(): Promise<NotificationPermission>
+  /** Asks once; later calls answer with the choice already made. */
+  requestNotifications(): Promise<NotificationPermission>
+  /** Starts checking this server, or stops when the address is undefined. The token is read from the Keychain. */
+  watchAlerts(address: string | undefined, hostLabel: string): void
+  /** Alerts now on screen, by id with their names, so they are not announced again. */
+  markAlertsSeen(ids: string[], names: string[]): void
+  /** When the last background check finished, in epoch milliseconds. */
+  readonly lastAlertCheck: number | undefined
+  /** True once after the user opened the app from a notification. */
+  takeOpenedFromNotification(): boolean
 }

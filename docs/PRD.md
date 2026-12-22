@@ -35,7 +35,8 @@ on it from an iPhone over a private network such as Tailscale.
   hold the Grafana Viewer role, so the app could not change anything even if it tried.
 - Editing dashboards, or rendering every Grafana panel type. Unsupported panels link to
   Grafana.
-- Push notifications. Alerts already reach the phone through the existing chat relay.
+- Instant push. The app checks for alerts in the background and notifies, but iOS decides when.
+  Push needs a relay server and comes with the App Store release.
 - iPad layouts and widgets.
 
 ## How it works

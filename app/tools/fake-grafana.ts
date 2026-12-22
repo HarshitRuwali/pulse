@@ -1,6 +1,6 @@
 // A stand-in Grafana for UI tests, demos and screenshots:
 // `bun tools/fake-grafana.ts [port]`. Loopback only, plain http, invented data.
-// /ctl/set?host=host-b&up=0 changes a machine; /ctl/log lists the requests.
+// /ctl/set?host=host-b&up=0 changes a machine; /ctl/alert?name=X adds an alert; /ctl/log lists the requests.
 
 export const FAKE_GRAFANA_TOKEN = 'example-token'
 
@@ -26,6 +26,7 @@ function wave(seed: string, base: number, at: number): number {
 export function startFakeGrafana(port = 3000) {
   const all = machines()
   const log: string[] = []
+  const extra: string[] = []
   const alert = (name: string, state: string, labels: Record<string, string>, summary: string, minutes: number) => ({
     labels: { alertname: name, ...labels }, annotations: summary ? { summary, runbook_url: 'https://example.com/runbook' } : {},
     state, activeAt: new Date(Date.now() - minutes * 60_000).toISOString(), value: '',
@@ -86,6 +87,7 @@ export function startFakeGrafana(port = 3000) {
     const form = request.method === 'POST' ? new URLSearchParams(await request.text()) : url.searchParams
     log.push(`${path} ${form.get('query') ?? ''}`)
     if (path === '/ctl/log') return Response.json(log)
+    if (path === '/ctl/alert') { extra.push(url.searchParams.get('name') ?? 'Extra'); return Response.json({ ok: true }) }
     if (path === '/ctl/set') {
       const machine = all.find((m) => m.name === url.searchParams.get('host'))
       if (machine) { machine.up = url.searchParams.get('up') === '1'; machine.silent = url.searchParams.get('silent') === '1' }
@@ -109,6 +111,7 @@ export function startFakeGrafana(port = 3000) {
         alert('BackupAge', 'NoData', { job: 'backup' }, 'No backup metrics were received', 190),
         alert('DiskFilling', 'Pending', { host: 'host-b' }, 'Root disk is on course to fill in 6 days', 3),
         alert('CertificateExpiry', 'Normal', {}, '', 0),
+        ...extra.map((name) => alert(name, 'Alerting', { host: 'host-a' }, 'Added while the app was closed', 1)),
       ]
       const broken = url.searchParams.has('health')
       return ok({ groups: [{ file: 'Fleet', rules: broken

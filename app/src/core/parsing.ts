@@ -153,6 +153,11 @@ export function parseLabelValues(body: string): string[] {
 
 // Loki
 
+/** Drops terminal colours and other control codes, which show up as litter in a log line. */
+function plainText(line: string): string {
+  return line.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
+}
+
 export function parseLoki(body: string): LogLine[] {
   const payload = promData(body)
   if (!isObject(payload)) throw new GrafanaError('decoding', 'no log data')
@@ -172,7 +177,7 @@ export function parseLoki(body: string): LogLine[] {
       if (stamp.length > 19) continue
       // Cut as text: nanoseconds do not fit a number exactly.
       const date = Number(stamp.slice(0, -6) || '0')
-      lines.push({ stamp, line: { date, line: text, labels } })
+      lines.push({ stamp, line: { date, line: plainText(text), labels } })
     }
   }
   // Newest first, to the nanosecond.
@@ -213,6 +218,14 @@ export function parseAlertRules(bodies: readonly string[]): AlertInstance[] {
   return [...found.values()].sort((a, b) => rank(a.state) - rank(b.state) || compareText(a.name, b.name))
 }
 
+/**
+ * What makes an alert the same one next time. AlertWatch.swift builds the same
+ * text; if they differ, alerts seen in the app are announced as new or resolved.
+ */
+export function alertKey(name: string, labels: Readonly<Record<string, string>>): string {
+  return name + Object.keys(labels).sort().map((k) => `${k}=${own(labels, k) ?? ''}`).join(',')
+}
+
 function alertInstance(entry: JsonObject): AlertInstance {
   const labels = stringMap(entry['labels'])
   const name = own(labels, 'alertname') ?? 'Alert'
@@ -220,7 +233,7 @@ function alertInstance(entry: JsonObject): AlertInstance {
   const activeSince = activeAt === undefined ? undefined : parseDate(activeAt)
   const value = str(entry['value'])
   return {
-    id: name + Object.keys(labels).sort().map((k) => `${k}=${own(labels, k) ?? ''}`).join(','),
+    id: alertKey(name, labels),
     name,
     state: alertState(str(entry['state']) ?? ''),
     labels,

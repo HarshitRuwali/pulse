@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { View } from 'nitro-ui-renderer'
 import { isAbort } from '../core/http'
 import { extensionById, extensions } from '../extensions/registry'
-import { store } from '../state/device'
-import { useAppState, useLoad } from '../state/hooks'
+import { kit, store } from '../state/device'
+import { useAppState, useForeground, useLoad } from '../state/hooks'
+import type { NotificationPermission } from 'app-pulsekit'
+import { format } from '../core/units'
 import { THEMES, type ThemeId } from '../theme/themes'
 import { Button, Press, TextButton } from '../ui/press'
 import { Card, Divider, Field, Icon, Loading, Notice, Page, Row, Section, Segmented } from '../ui/parts'
@@ -119,6 +121,7 @@ export function Settings() {
           ))}
         </Card>
       </Section>
+      <Notifications />
       <Section title="refresh">
         <Segmented isWide value={String(seconds)} onChange={(id) => { store.setRefreshSeconds(Number(id)) }}
           options={[...new Set([10, 30, 60, 300, seconds])].sort((a, b) => a - b).map((s) => ({ id: String(s), title: s < 60 ? `${s} s` : `${Math.round(s / 60)} min` }))} />
@@ -126,6 +129,39 @@ export function Settings() {
       <SignOut />
       <Body size={12} tone="faint" align="center">Pulse is independent of Grafana Labs and Proxmox. Fonts: Departure Mono and Geist Mono, under the SIL Open Font License.</Body>
     </Page>
+  )
+}
+
+function Notifications() {
+  const notifies = useAppState((s) => s.notifies)
+  const isForeground = useForeground()
+  const [permission, setPermission] = useState<NotificationPermission>()
+  // Read again on return: the user may have just changed it in iOS Settings.
+  useEffect(() => {
+    if (!isForeground) return
+    let isCurrent = true
+    void kit.notificationPermission().then((p) => { if (isCurrent) setPermission(p) })
+    return () => { isCurrent = false }
+  }, [isForeground])
+  const toggle = async () => {
+    if (notifies) { store.setNotifies(false); return }
+    const answer = await kit.requestNotifications()
+    setPermission(answer)
+    if (answer === 'on') store.setNotifies(true)
+  }
+  const last = kit.lastAlertCheck
+  return (
+    <Section title="notifications">
+      <Card padding={0}>
+        <Row title="Alert notifications" subtitle="New and resolved alerts, while the app is closed" value={notifies ? 'on' : 'off'} showsChevron={false} onPress={() => { void toggle() }} />
+      </Card>
+      {permission === 'off' ? <Notice message="iOS is blocking them. Allow notifications for Pulse in iOS Settings." /> : undefined}
+      {notifies && permission !== 'off' ? (
+        <Body size={12} tone="faint" layout={{ marginLeft: 4 }}>
+          {`iOS decides when the check runs, often every 15 to 60 minutes and only when the phone can reach Grafana. Do not rely on it for emergencies. ${last === undefined ? 'It has not run yet.' : `Last check ${format(Math.max(0, Date.now() - last) / 1000, 'dtdurations', 0)} ago.`}`}
+        </Body>
+      ) : undefined}
+    </Section>
   )
 }
 

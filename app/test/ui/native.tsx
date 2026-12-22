@@ -50,6 +50,10 @@ export const phone = {
   secrets: new Map<string, string>(),
   auth: 'ok' as 'ok' | 'cancelled' | 'failed' | 'unavailable',
   reasons: [] as string[],
+  watching: undefined as string | undefined,
+  seen: [] as string[],
+  permission: 'on' as 'on' | 'off' | 'undecided',
+  openedFromNotification: false,
 }
 mock.module('app-pulsekit', () => ({
   Touchable: 'Touchable', NativeTextField: 'NativeTextField', ChartView: 'ChartView',
@@ -62,6 +66,12 @@ mock.module('app-pulsekit', () => ({
     haptic() {}
     announce() {}
     hasTailnetAddress() { return false }
+    lastAlertCheck = undefined
+    async notificationPermission() { return phone.permission }
+    async requestNotifications() { return phone.permission }
+    watchAlerts(address: string | undefined) { phone.watching = address }
+    markAlertsSeen(_ids: string[], names: string[]) { phone.seen = names }
+    takeOpenedFromNotification() { const was = phone.openedFromNotification; phone.openedFromNotification = false; return was }
   },
 }))
 mock.module('nitro-mmkv', () => ({

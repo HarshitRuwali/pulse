@@ -14,6 +14,7 @@ final class AppDelegate: NitroUIAppDelegate {
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     registerDevLoader()
+    AlertWatch.shared.start()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 }

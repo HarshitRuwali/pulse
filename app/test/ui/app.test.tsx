@@ -64,6 +64,12 @@ test('settings: theme, datasource, refresh', async () => {
   await press('1 min')
 })
 
+test('notifications: off when iOS refuses, on when it allows', async () => {
+  phone.permission = 'off'; await press('Alert notifications'); expect(phone.watching).toBeUndefined(); expect(texts()).toContain('iOS is blocking them')
+  phone.permission = 'on'; await press('Alert notifications'); expect(phone.watching).toBe(`http://localhost:${grafana.port}`)
+  expect(texts()).toContain('It has not run yet.'); expect(phone.seen.sort()).toEqual(['BackupAge', 'HostDown', 'MemoryAlmostFull'])
+})
+
 const act_ = async (host: string, action: string) => {
   await press(host); await until('Wrong machine?'); await press(action)
 }
@@ -100,4 +106,5 @@ test('a failed task says so', async () => {
 test('sign out returns to setup and leaves no secret', async () => {
   await press('settings'); await until('Sign out'); await press('Sign out'); await press('Yes, sign out')
   expect(texts()).toContain('your machines, in your pocket.'); expect(phone.secrets.size).toBe(0)
+  expect(phone.watching).toBeUndefined()
 })

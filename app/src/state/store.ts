@@ -37,6 +37,8 @@ export interface AppState {
   theme: ThemeId
   appearance: Appearance
   refreshSeconds: number
+  /** Check for alerts in the background and notify. */
+  notifies: boolean
   extensions: Record<string, ExtensionConfig>
 }
 
@@ -102,6 +104,7 @@ export class AppStore {
       theme: themeById(storage.getString('theme')).id,
       appearance: appearance === 'light' || appearance === 'dark' ? appearance : 'system',
       refreshSeconds: refresh >= REFRESH.min && refresh <= REFRESH.max ? refresh : REFRESH.initial,
+      notifies: storage.getString('notifies') === 'yes',
       extensions: readExtensions(storage),
     }
     this.rebuildClient()
@@ -334,6 +337,10 @@ export class AppStore {
   setAppearance(appearance: Appearance): void {
     this.device.storage.set('appearance', appearance)
     this.update({ appearance })
+  }
+  setNotifies(notifies: boolean): void {
+    this.device.storage.set('notifies', notifies ? 'yes' : 'no')
+    this.update({ notifies })
   }
   setRefreshSeconds(seconds: number): void {
     const refreshSeconds = Math.min(Math.max(Math.round(seconds), REFRESH.min), REFRESH.max)
