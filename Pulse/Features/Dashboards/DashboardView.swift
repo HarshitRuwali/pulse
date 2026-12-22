@@ -13,6 +13,8 @@ struct DashboardView: View {
     @State private var range: TimeRange = .hour1
     @State private var refreshToken: Int = 0
     @State private var collapsed: Set<Int> = []
+    /// Bumped by each resolveVariables run; an older run stops at its next await.
+    @State private var resolveGeneration: Int = 0
 
     init(ref: DashboardRef) {
         self.ref = ref
@@ -152,6 +154,8 @@ struct DashboardView: View {
     /// Resolves label_values variables in order, so later queries can use
     /// earlier selections. Other kinds keep the options they came with.
     private func resolveVariables(startingAt start: Int) async {
+        resolveGeneration &+= 1
+        let generation: Int = resolveGeneration
         var failure: Error?
         var index: Int = start
         while index < variables.count {
@@ -162,17 +166,20 @@ struct DashboardView: View {
                 }
                 do {
                     let values: [String] = try await model.api.promLabelValues(label: request.label, match: match)
+                    // A newer selection started its own run, built on newer values.
+                    guard generation == resolveGeneration else { return }
                     if index < variables.count, variables[index].name == variable.name {
                         variables[index].options = values
                         variables[index].current = validSelection(variables[index])
                     }
                 } catch {
+                    guard generation == resolveGeneration else { return }
                     failure = error
                 }
             }
             index += 1
         }
-        if !Task.isCancelled {
+        if !Task.isCancelled && generation == resolveGeneration {
             variableError = failure
         }
     }
