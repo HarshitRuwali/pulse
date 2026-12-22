@@ -54,7 +54,7 @@ runtime:
 
 Hosts are the values of one Prometheus label (`host` by default, configurable, e.g.
 `instance`) on `node_uname_info` over the last 6 h. A host is up while it still reports that metric and
-none of its `up` series is zero. The app remembers every host it has seen, per server and
+at least one of its `up` series is 1, so one failed side exporter does not mark it down. The app remembers every host it has seen, per server and
 host label, so a host that has been silent for longer than 6 h stays on the Fleet screen as
 "Not reporting" until it is forgotten with a swipe.
 

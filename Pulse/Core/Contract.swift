@@ -35,7 +35,7 @@ struct DatasourceRef: Codable, Hashable, Sendable, Identifiable {
 /// One machine, discovered from node_uname_info (or `up`) by the host label.
 struct HostSummary: Hashable, Sendable, Identifiable {
     var name: String          // value of the host label
-    var isUp: Bool            // max(up) by host == 1
+    var isUp: Bool            // reports node_uname_info and max(up) by host != 0
     var cpuPercent: Double?   // 0...100
     var memoryPercent: Double?
     var rootDiskPercent: Double?
