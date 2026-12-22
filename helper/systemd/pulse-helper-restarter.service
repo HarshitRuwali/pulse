@@ -1,0 +1,47 @@
+# The root side of pulse-helper: a unix socket only, no network.
+[Unit]
+Description=Pulse service helper (restarter)
+
+[Service]
+# Root, because restarting units and talking to docker need it. No capability is
+# needed for either: both check that the caller is uid 0.
+User=root
+Group=pulse-helper
+ExecStart=/usr/bin/python3 -I /usr/local/bin/pulse-helper restarter
+Restart=on-failure
+RestartSec=5
+SyslogIdentifier=pulse-helper-restarter
+RuntimeDirectory=pulse-helper
+RuntimeDirectoryMode=0750
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+PrivateNetwork=yes
+# These need mount namespaces. An LXC container needs features: nesting=1 for them.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+TasksMax=256
+MemoryMax=256M
+CPUQuota=100%
+LimitNOFILE=256
+
+[Install]
+WantedBy=multi-user.target
