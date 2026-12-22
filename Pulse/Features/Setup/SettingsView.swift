@@ -75,14 +75,21 @@ struct SettingsView: View {
                     Button {
                         model.useDatasource(source)
                     } label: {
-                        LabeledContent {
-                            if isInUse(source) {
-                                Label("In use", systemImage: "checkmark")
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(source.name)
+                                Text(source.type)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
                             }
-                        } label: {
-                            Text(source.name)
-                            Text(source.type)
+                            Spacer()
+                            if isInUse(source) {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(Color.accentColor)
+                                    .accessibilityLabel("In use")
+                            }
                         }
+                        .contentShape(Rectangle())
                     }
                     .tint(.primary)
                 }
@@ -90,7 +97,7 @@ struct SettingsView: View {
                 Text("Datasources")
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Tap a Prometheus or Loki datasource to use it.")
+                    Text("Tap a Prometheus or Loki datasource to use it. A tick marks the ones in use.")
                     ForEach(missingKinds, id: \.self) { kind in
                         Text("The \(kind) datasource in use is no longer in Grafana. Choose another.")
                             .foregroundStyle(.red)
