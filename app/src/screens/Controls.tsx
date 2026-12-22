@@ -14,6 +14,26 @@ import { useTheme } from '../ui/theme'
 import { useNav } from './routes'
 
 const board = new ActivityBoard()
+
+/** Sends an action and writes down what came of it, also after its page is gone. */
+async function perform(key: string, extensionId: string, session: ExtensionSession, resource: Resource, action: ResourceAction): Promise<Outcome> {
+  const entry = store.recordAction({
+    via: extensionById(extensionId)?.name ?? extensionId,
+    target: resource.host === undefined ? resource.name : `${resource.name} on ${resource.host}`,
+    action: action.title,
+  })
+  try {
+    const outcome = await board.start(key, action.title, () => session.run(resource, action.id))
+    store.finishAction(entry, outcome.kind, outcome.kind === 'succeeded' ? undefined : outcome.message)
+    return outcome
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    // An answer lost on the way back does not mean that nothing happened.
+    store.finishAction(entry, /may have been started/.test(message) ? 'unknown' : 'refused', message)
+    throw error
+  }
+}
+
 function useActivity(key: string) {
   return useSyncExternalStore(board.subscribe, () => board.getState()[key])
 }
@@ -21,8 +41,9 @@ function useActivity(key: string) {
 /** The machines, with the session they came from: an action must go back to the same place. */
 export function useResources(id: string) {
   // Keyed by address too: after a change of server the old guests must not show.
+  const isOn = useAppState((s) => s.extensions[id] !== undefined)
   const address = useAppState((s) => s.extensions[id]?.values['baseURL'])
-  return useLoad(address === undefined ? undefined : `resources:${id}:${address}`, async (_api, signal) => {
+  return useLoad(isOn ? `resources:${id}:${address ?? ''}` : undefined, async (_api, signal) => {
     const session = store.session(id)
     if (!session) throw new Error('Its settings no longer work. Open Settings and connect it again.')
     return { session, list: await session.resources(signal) }
@@ -80,6 +101,26 @@ export function HostControls({ extension, host }: { extension: Extension; host: 
   const links = useAppState((s) => s.extensions[extension.id]?.links)
   const resources = useResources(extension.id)
   const resource = resources.data && links ? matchResource(host, resources.data.list, links) : undefined
+  const color = useStatusColor()
+  const hosted = resources.data?.list.filter((r) => r.host === host) ?? []
+  // This kind lives on hosts by its own account, so there is nothing to match or choose.
+  if (resources.data?.list.some((r) => r.host !== undefined)) {
+    if (hosted.length === 0) return undefined
+    return (
+      <Section title={extension.name} detail={String(hosted.length)}>
+        {resources.error ? <Notice message={resources.error.message} onRetry={resources.reload} /> : undefined}
+        <Card padding={0}>
+          {hosted.map((r, i) => (
+            <View key={r.id}>
+              {i > 0 ? <Divider /> : undefined}
+              <Row title={r.name} dot={color(r)} subtitle={[r.detail, r.isProtected ? 'protected' : undefined].filter(Boolean).join(' · ')}
+                onPress={() => { nav.push('Resource', { extensionId: extension.id, id: r.id, name: r.name }) }} />
+            </View>
+          ))}
+        </Card>
+      </Section>
+    )
+  }
   return (
     <Section title={extension.name} {...(resource ? { detail: resource.detail } : {})}>
       {resources.error ? <Notice message={resources.error.message} onRetry={resources.reload} /> : undefined}
@@ -183,7 +224,7 @@ export function ActionPage({ route }: { route: { params: ActionParams } }) {
         throw new Error('The connection was changed since this page opened. Nothing was sent. Go back and open the machine again.')
       }
       setStage({ kind: 'sent' })
-      const outcome = await board.start(key, action.title, () => session.run(resource, action.id))
+      const outcome = await perform(key, extensionId, session, resource, action)
       if (!isHere.current) return
       kit.haptic(outcome.kind === 'succeeded' ? 'success' : 'error')
       kit.announce(outcome.kind === 'succeeded' ? `${action.title} finished` : outcome.message)

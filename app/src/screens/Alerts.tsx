@@ -4,7 +4,8 @@ import { Linking } from 'nitro-links'
 import { groupAlerts } from '../core/alerts'
 import type { AlertInstance } from '../core/types'
 import { format } from '../core/units'
-import { useAppState, useLoad } from '../state/hooks'
+import { useAppState } from '../state/hooks'
+import { ageNote, isStale, useAlerts } from '../state/queries'
 import { Button, TextButton } from '../ui/press'
 import { Card, Divider, Empty, Loading, Notice, Page, Row, Section } from '../ui/parts'
 import { Body, Display } from '../ui/text'
@@ -48,14 +49,15 @@ export function AlertRows({ alerts, onHost = false }: { alerts: AlertInstance[];
 }
 
 export function Alerts() {
-  const alerts = useLoad('alerts', (api, signal) => api.alerts(signal))
+  const alerts = useAlerts()
   const groups = alerts.data ? groupAlerts(alerts.data) : undefined
   const isQuiet = groups && groups.firing.length + groups.broken.length + groups.pending.length === 0
   return (
     <Page title="alerts" hasDock>
-      {alerts.error ? <Notice message={explain(alerts.error)} onRetry={alerts.reload} /> : undefined}
+      {alerts.error ? <Notice message={explain(alerts.error) + ageNote(alerts)} onRetry={alerts.reload} /> : undefined}
       {!groups && !alerts.error ? <Loading what="alerts" /> : undefined}
-      {isQuiet && !alerts.error ? <Empty title="all clear" message="Nothing is firing, pending or failing." /> : undefined}
+      {!alerts.error && isStale(alerts) ? <Notice message={`Checking now.${ageNote(alerts)}`} /> : undefined}
+      {isQuiet && !alerts.error && !isStale(alerts) ? <Empty title="all clear" message="Nothing is firing, pending or failing." /> : undefined}
       {groups?.firing.length ? <Section title="firing" detail={String(groups.firing.length)}><AlertRows alerts={groups.firing} /></Section> : undefined}
       {groups?.broken.length ? <Section title="error or no data" detail={String(groups.broken.length)}><AlertRows alerts={groups.broken} /></Section> : undefined}
       {groups?.pending.length ? <Section title="pending" detail={String(groups.pending.length)}><AlertRows alerts={groups.pending} /></Section> : undefined}

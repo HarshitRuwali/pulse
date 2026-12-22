@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { average, fleetHeadline, fleetHistory, fleetOrder } from '../../src/core/fleet'
-import { chartScale, linePoints } from '../../src/core/plot'
+import { chartScale, linePoints, valueAt } from '../../src/core/plot'
 import type { GrafanaAPI, HostSummary, Series } from '../../src/core/types'
 
 const host = (name: string, isUp = true, isRemembered = false): HostSummary => ({ name, isUp, isRemembered, extraLabels: {} })
@@ -46,5 +46,10 @@ describe('plot', () => {
     expect(linePoints(series.points, { from: 0, to: 120_000, min: 0, max: 10 })).toEqual([0, 0, 0.5, 0.5, 1, 1])
     const gappy = [...series.points, { date: 600_000, value: 1 }]
     expect(linePoints(gappy, { from: 0, to: 600_000, min: 0, max: 10 }).filter((v) => Number.isNaN(v)).length).toBe(2)
+  })
+  test('the value under a finger is the nearest one, and none inside a gap', () => {
+    const points = [...line('a', [0, 5, 10]).points, { date: 6_000_000, value: 1 }, { date: 6_060_000, value: 2 }]
+    expect([0, 29_000, 31_000, 120_000].map((at) => valueAt(points, at))).toEqual([0, 0, 5, 10])
+    expect(valueAt(points, 3_000_000)).toBeUndefined(); expect(valueAt(points, 9e9)).toBe(2); expect(valueAt([], 5)).toBeUndefined()
   })
 })

@@ -5,8 +5,8 @@ import { format } from '../core/units'
 import { matchResource } from '../extensions/match'
 import { extensionById } from '../extensions/registry'
 import type { Resource } from '../extensions/types'
-import { store } from '../state/device'
-import { useAppState, useLoad } from '../state/hooks'
+import { useAppState } from '../state/hooks'
+import { useHosts } from '../state/queries'
 import { Button } from '../ui/press'
 import { Card, Divider, Empty, Field, Loading, Notice, Page, Row, Section } from '../ui/parts'
 import { Body } from '../ui/text'
@@ -81,11 +81,13 @@ export function ResourcePage({ route }: { route: { params: { extensionId: string
   const extension = extensionById(extensionId)
   const links = useAppState((s) => s.extensions[extensionId]?.links)
   const resources = useResources(extensionId)
-  const hosts = useLoad('hosts', async (api, signal) => ({ fetched: await api.hosts(signal), source: store.getState().settings }))
+  const hosts = useHosts()
   const list = resources.data?.list ?? []
   // Same number but another name is another machine now, not the one that was opened.
   const resource = list.find((r) => r.id === id && r.name === name)
-  const host = links && resource ? hosts.data?.fetched.find((h) => matchResource(h.name, list, links)?.id === id) : undefined
+  const host = links && resource
+    ? hosts.data?.fetched.find((h) => (resource.host === undefined ? matchResource(h.name, list, links)?.id === id : h.name === resource.host))
+    : undefined
   return (
     <Page title={name} onBack={() => { nav.goBack() }}>
       {resources.error ? <Notice message={resources.error.message} onRetry={resources.reload} /> : undefined}
@@ -105,7 +107,7 @@ export function ResourcePage({ route }: { route: { params: { extensionId: string
       ) : undefined}
       {resource && resource.tags.length > 0 ? <Section title="tags"><Card><Body size={13} tone="dim">{resource.tags.join(' · ')}</Body></Card></Section> : undefined}
       {host ? <Button title={`Open ${host.name} in Grafana data`} onPress={() => { nav.push('Host', { name: host.name }) }} /> : undefined}
-      {resource && hosts.data && !host ? <Body size={12.5} tone="faint" align="center">Grafana has no metrics for this machine.</Body> : undefined}
+      {resource && hosts.data && !host && resource.host === undefined ? <Body size={12.5} tone="faint" align="center">Grafana has no metrics for this machine.</Body> : undefined}
     </Page>
   )
 }

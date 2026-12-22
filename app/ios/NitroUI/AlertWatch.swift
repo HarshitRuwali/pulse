@@ -3,6 +3,7 @@ import Foundation
 import Security
 import UIKit
 import UserNotifications
+import WidgetKit
 
 /// Checks Grafana for new and resolved alerts while the app is in the background
 /// and tells the user. iOS decides when it runs, so this is a convenience and not
@@ -21,6 +22,8 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
     static let missing = "alertWatch.missing"
     static let lastCheck = "alertWatch.lastCheck"
     static let opened = "alertWatch.opened"
+    static let notifies = "alertWatch.notifies"
+    static let prometheusUID = "alertWatch.prometheusUID"
   }
   private static let taskID = (Bundle.main.bundleIdentifier ?? "pulse") + ".alerts"
   private var defaults: UserDefaults { .standard }
@@ -75,6 +78,7 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
     let known = defaults.dictionary(forKey: Keys.known) as? [String: String]
     let current = Dictionary(found.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     defaults.set(Date().timeIntervalSince1970 * 1000, forKey: Keys.lastCheck)
+    await refreshWidgets(address: address, token: token, alerts: current.count)
     // The first check only learns what is already firing.
     guard let known else {
       defaults.set(current, forKey: Keys.known)
@@ -101,11 +105,12 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
     if !resolved.isEmpty {
       await notify("Resolved", resolved.joined(separator: ", "), sound: false)
     }
-    try? await UNUserNotificationCenter.current().setBadgeCount(current.count)
+    if defaults.bool(forKey: Keys.notifies) { try? await UNUserNotificationCenter.current().setBadgeCount(current.count) }
     return true
   }
 
   private func notify(_ title: String, _ body: String, sound: Bool) async {
+    guard defaults.bool(forKey: Keys.notifies) else { return }
     let content = UNMutableNotificationContent()
     content.title = title
     content.body = body
@@ -130,6 +135,38 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
     defaults.set(true, forKey: Keys.opened)
     NotificationCenter.default.post(name: Notification.Name("PulseOpenedFromNotification"), object: nil)
     done()
+  }
+
+  // MARK: - Widgets
+
+  /// The rules of hosts() in src/core/grafanaClient.ts as two queries: up means node_exporter
+  /// reports and not every scrape target is down.
+  private func refreshWidgets(address: String, token: String, alerts: Int) async {
+    guard var shown = FleetSnapshot.read(), let uid = defaults.string(forKey: Keys.prometheusUID) else { return }
+    let by = "by (\(defaults.string(forKey: Keys.hostLabel) ?? "host"))"
+    let label = defaults.string(forKey: Keys.hostLabel) ?? "host"
+    let up = "(max \(by) (node_uname_info) unless (max \(by) (up{\(label)!=\"\"}) == 0))"
+    async let downNames = Self.names("max \(by) (last_over_time(node_uname_info[30d])) unless \(up)", label, address, uid, token)
+    async let upNames = Self.names(up, label, address, uid, token)
+    guard let down = await downNames, let running = await upNames, defaults.string(forKey: Keys.address) == address else { return }
+    shown.down = down.sorted()
+    shown.up = running.count
+    shown.alerts = alerts
+    shown.at = Date().timeIntervalSince1970 * 1000
+    FleetSnapshot.group?.set(try? JSONEncoder().encode(shown), forKey: FleetSnapshot.key)
+    WidgetCenter.shared.reloadTimelines(ofKind: "fleet")
+  }
+
+  private static func names(_ query: String, _ label: String, _ address: String, _ uid: String, _ token: String) async -> [String]? {
+    var parts = URLComponents()
+    parts.queryItems = [URLQueryItem(name: "query", value: query)]
+    let plus = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B") ?? ""
+    let id = uid.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+    guard let data = await get("\(address)/api/datasources/proxy/uid/\(id)/api/v1/query?\(plus)", token),
+          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any], root["status"] as? String == "success",
+          let result = (root["data"] as? [String: Any])?["result"] as? [[String: Any]]
+    else { return nil }
+    return result.compactMap { strings($0["metric"])[label] }.filter { !$0.isEmpty }
   }
 
   // MARK: - Grafana
@@ -164,14 +201,19 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
   }
 
   private static func answer(_ address: String, _ query: String, _ token: String) async -> [Alert]? {
-    guard let url = URL(string: address + "/api/prometheus/grafana/api/v1/rules?" + query) else { return nil }
+    guard let data = await get("\(address)/api/prometheus/grafana/api/v1/rules?\(query)", token) else { return nil }
+    return parse(data)
+  }
+
+  private static func get(_ address: String, _ token: String) async -> Data? {
+    guard let url = URL(string: address) else { return nil }
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
     request.httpShouldHandleCookies = false
     request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
     guard let (data, response) = try? await URLSession.shared.data(for: request, delegate: NoRedirects()),
           (response as? HTTPURLResponse)?.statusCode == 200
     else { return nil }
-    return parse(data)
+    return data
   }
 
   private static func strings(_ value: Any?) -> [String: String] {

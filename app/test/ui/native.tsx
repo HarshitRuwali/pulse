@@ -2,6 +2,7 @@
 // a test. Imported first: it must run before any screen loads.
 
 import { mock } from 'bun:test'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import type { ReactNode } from 'react'
@@ -50,8 +51,11 @@ export const phone = {
   secrets: new Map<string, string>(),
   auth: 'ok' as 'ok' | 'cancelled' | 'failed' | 'unavailable',
   reasons: [] as string[],
+  /** The server it notifies about, and the one it checks for the widgets. */
   watching: undefined as string | undefined,
+  background: undefined as string | undefined,
   seen: [] as string[],
+  widget: undefined as string | undefined,
   permission: 'on' as 'on' | 'off' | 'undecided',
   openedFromNotification: false,
   onOpened: undefined as (() => void) | undefined,
@@ -69,12 +73,18 @@ mock.module('app-pulsekit', () => ({
     async authenticate(reason: string) { phone.reasons.push(reason); return phone.ask ?? phone.auth }
     haptic() {}
     announce() {}
+    textScale = 1
+    set onTextScaleChanged(_: unknown) {}
+    sha256(text: string) { return createHash('sha256').update(text).digest('hex') }
+    hmacSha256(key: string, text: string) { return createHmac('sha256', Buffer.from(key, 'hex')).update(text).digest('hex') }
+    randomHex(bytes: number) { return randomBytes(bytes).toString('hex') }
     hasTailnetAddress() { return false }
     lastAlertCheck = undefined
     set onOpenedFromNotification(open: (() => void) | undefined) { phone.onOpened = open }
     async notificationPermission() { return phone.permission }
     async requestNotifications() { return phone.permission }
-    watchAlerts(address: string | undefined) { phone.watching = address }
+    watchAlerts(address: string | undefined, _label: string, _uid: string | undefined, notifies: boolean) { phone.background = address; phone.watching = notifies ? address : undefined }
+    setWidgetData(json: string | undefined) { phone.widget = json }
     markAlertsSeen(_ids: string[], names: string[]) { phone.seen = names }
     takeOpenedFromNotification() { const was = phone.openedFromNotification; phone.openedFromNotification = false; return was }
   },

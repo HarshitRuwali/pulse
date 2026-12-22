@@ -3,11 +3,13 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { act } from 'react'
 import { create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
 import { startFakeGrafana, FAKE_GRAFANA_TOKEN } from '../../tools/fake-grafana'
+import { startFakeHelper } from '../../tools/fake-helper'
 import { startFakeProxmox, FAKE_TOKEN_ID, FAKE_TOKEN_SECRET } from '../../tools/fake-proxmox'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const grafana = startFakeGrafana(0)
 const proxmox = startFakeProxmox(0, 30)
+const helper = startFakeHelper({ port: 0, jobMs: 30, machine: 'host-b' })
 let ui: ReactTestRenderer
 
 const settle = (ms = 60) => act(async () => { await new Promise((resolve) => { setTimeout(resolve, ms) }) })
@@ -33,7 +35,7 @@ beforeAll(async () => {
   const { App } = await import('../../src/App')
   await act(async () => { ui = create(<App />, { createNodeMock: () => nativeView }) })
 })
-afterAll(async () => { await act(async () => { ui.unmount() }); grafana.stop(true); proxmox.stop() })
+afterAll(async () => { await act(async () => { ui.unmount() }); grafana.stop(true); proxmox.stop(); helper.stop() })
 
 test('connects from the first screen', async () => {
   expect(texts()).toContain('your machines, in your pocket.')
@@ -43,6 +45,9 @@ test('connects from the first screen', async () => {
   await until('host-c is down.')
   await until('average cpu')
   expect(phone.secrets.get('grafana-token')).toBe(FAKE_GRAFANA_TOKEN)
+})
+test('the widgets get the same news, and no secrets', () => {
+  const widget = JSON.parse(phone.widget ?? '{}'); expect([widget.up, widget.down, widget.alerts]).toEqual([5, ['host-c'], 3]); expect(widget.spark.length).toBeGreaterThan(20); expect(phone.widget).not.toContain(FAKE_GRAFANA_TOKEN)
 })
 test('fleet: list layout', async () => { await press('List'); expect(texts()).toContain('host-stuck'); await press('Graphs') })
 test('alerts, then one alert, then its machine', async () => {
@@ -158,8 +163,54 @@ test('a failed task says so', async () => {
   await act_('host-stuck', 'Shut down'); await press('hold to shut down'); await until('it failed.', 8000)
   await press('Back'); await press('Wrong machine?'); await until('Match by name'); await press('Back'); await press('Back')
 })
+test('services: pair a machine, restart one, and see a failure as a failure', async () => {
+  const posts = () => helper.log.filter((l) => l.method === 'POST').length
+  await press('settings'); await until('Restart named services'); await press('Services'); await type('Pairing lines', helper.pairing); await press('Connect')
+  await until('1 machine, 6 services'); await until('paired'); expect(texts()).toContain('host-b'); expect(texts()).not.toContain('000102030405')
+  await press('Back'); await press('Back'); await press('host-b'); await until('plex'); await press('plex'); await until('docker on host-b')
+  await press('Restart'); await until('plex on host-b'); await press('hold to restart'); await until('done.', 8000); expect(posts()).toBe(1)
+  await press('Back'); await press('Back'); await press('backup'); await press('Start again'); await press('hold to start again'); await until('it failed.', 8000)
+  await press('Back'); await press('Back'); await press('nextcloud'); await until('Protected'); await press('Back'); await press('Back')
+}, 20000)
+test('history lists what was done, newest first, with the real result', async () => {
+  await press('settings'); await press('History'); await until('today')
+  const lines = texts(); expect(lines.indexOf('Start again backup on host-b')).toBeGreaterThan(-1)
+  expect(lines.indexOf('Start again backup on host-b')).toBeLessThan(lines.indexOf('Restart plex on host-b'))
+  expect(lines).toContain('Force stop host-core'); expect(lines).toContain('failed'); await press('Back'); await press('Back')
+})
+test('removing the last paired machine turns the extension off', async () => {
+  await press('settings'); await press('Services'); await until('paired'); await press('Remove'); await settle()
+  expect(store.getState().extensions['services']).toBeUndefined(); expect([...phone.secrets.keys()].some((k) => k.includes('services'))).toBe(false)
+  await press('Back'); await press('Back')
+})
+test('favourites come first and are kept', async () => {
+  await press('host-stuck'); await until('cores'); await press('Add host-stuck to favourites'); await press('Back')
+  const lines = texts(); expect(lines.indexOf('host-stuck')).toBeLessThan(lines.indexOf('host-a')); expect(lines.indexOf('host-c')).toBeLessThan(lines.indexOf('host-stuck'))
+  await press('boards'); await press('Service overview'); await until('Error budget'); await press('Add Service overview to favourites'); await press('Back'); await until('favourites'); await press('fleet')
+})
+test('holding a chart reads values at that time', async () => {
+  await press('host-a'); await until('root disk'); await until('now')
+  const chart = all('ChartView').find((n) => n.props['onScrub'] && String(n.props['label']).startsWith('CPU')); const before = texts()
+  await act(async () => { chart?.props['onScrub'](0.25) }); expect(texts()).not.toBe(before); expect(texts()).toMatch(/\d\d:\d\d  \d+(\.\d)?%/)
+  await act(async () => { chart?.props['onScrub'](undefined) }); expect(texts()).not.toMatch(/\d\d:\d\d  \d+/); await press('Back')
+})
 test('sign out returns to setup and leaves no secret', async () => {
   await press('settings'); await until('Sign out'); await press('Sign out'); await press('Yes, sign out')
   expect(texts()).toContain('your machines, in your pocket.'); expect(phone.secrets.size).toBe(0)
   expect(phone.watching).toBeUndefined()
 })
+test('demo: the whole app with no server, and starting a machine brings it back up', async () => {
+  const before = proxmox.log.length
+  await press('Look around with example data'); await until('host-c is down.'); await until('Proxmox VE')
+  await press('host-c'); await until('Wrong machine?'); await press('Start'); await press('hold to start'); await until('done.', 9000)
+  await press('Back'); await press('Back'); await act(async () => { store.setRefreshSeconds(10); store.setRefreshSeconds(30) }); await until('things need you.')
+  expect(proxmox.log.length).toBe(before); expect(phone.watching).toBeUndefined(); expect(phone.widget).toBeUndefined()
+  await press('settings'); await until('This is example data'); expect(texts()).toContain('example data'); await press('Sign out'); await press('Yes, sign out'); expect(phone.secrets.size).toBe(0)
+}, 20000)
+test('when Grafana is gone, the last answer is shown with its age', async () => {
+  await type('Grafana address', `http://localhost:${grafana.port}`); await type('Service account token', FAKE_GRAFANA_TOKEN); await press('Connect'); await until('host-c is down.')
+  grafana.stop(true)
+  // A fresh start of the app, with only what is on the phone.
+  await act(async () => { store.reload() }); await until('Showing', 8000); expect(texts()).toContain('host-stuck')
+  await press('alerts'); await until('Showing'); expect(texts()).not.toContain('all clear')
+}, 15000)

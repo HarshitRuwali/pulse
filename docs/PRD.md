@@ -37,7 +37,7 @@ on it from an iPhone over a private network such as Tailscale.
   Grafana.
 - Instant push. The app checks for alerts in the background and notifies, but iOS decides when.
   Push needs a relay server and comes with the App Store release.
-- iPad layouts and widgets.
+- iPad layouts.
 
 ## How it works
 
@@ -123,9 +123,19 @@ run. Proxmox enforces what the token may do and records each task in its own log
 
 ### Restarting a service
 
-Not part of the Proxmox extension. Proxmox can only do it by running arbitrary commands as root
-in the guest, which is far more than restarting a service needs, and it cannot do it at all for
-containers. It becomes its own extension with a small helper that restarts named units only.
+Its own extension, `services`, with a small helper on each machine: Proxmox could only do it by
+running arbitrary commands as root in the guest, and not at all for containers. The helper
+restarts systemd units and Docker containers that root listed on that machine. Requests are
+signed, cannot be replayed, and never carry the key. Design: [SERVICE-HELPER.md](SERVICE-HELPER.md).
+
+## Around the core
+
+- **Widgets** for the home and lock screen show the same sentence as Fleet and when it was read.
+  They hold no token and never contact a server.
+- **Favourites** come first on Fleet and Boards. **History** lists what was done from this phone.
+- **Offline**: the last machines and alerts stay on the phone and are shown with their age.
+- **Example data**: the whole app can be tried without a server, also for App Store review.
+- Text follows the size chosen in iOS. Holding a chart reads its values at that time.
 
 ## Milestones
 
@@ -133,5 +143,5 @@ containers. It becomes its own extension with a small helper that restarts named
 2. Screens at parity with SwiftUI: Fleet, Host, Alerts, Dashboards, Logs, Settings, dark mode.
 3. Extension interface and the Proxmox extension, tested against a fake Proxmox first.
 4. On the owner's iPhone. Then remove the SwiftUI app.
-5. Service restart extension.
+5. Service restart extension, widgets, favourites, history, offline view, example data.
 6. Android, store listing, release.

@@ -32,6 +32,13 @@ final class HybridNativeChart: HybridNativeChartSpec {
   }
   var lineWidth: Double = 1.75 { didSet { view.lineWidth = lineWidth } }
   var label = "" { didSet { view.accessibilityLabel = label } }
+  var cursorColor: Double = 0x8080_80ff { didSet { view.cursorColor = (try? UIColor(rgba: cursorColor)) ?? .gray } }
+  var onScrub: (any Callback<Double?, Void>)? {
+    didSet {
+      let callback = onScrub
+      view.scrubbed = callback.map { callback in { try? callback.callSync($0) } }
+    }
+  }
 }
 
 final class ChartDrawing: UIView {
@@ -42,10 +49,37 @@ final class ChartDrawing: UIView {
   var rules: [Rule] = [] { didSet { setNeedsDisplay() } }
   var lineWidth: Double = 1.75 { didSet { setNeedsDisplay() } }
 
+  var cursorColor: UIColor = .gray
+  var scrubbed: ((Double?) -> Void)? { didSet { hold.isEnabled = scrubbed != nil } }
+  private let cursor = UIView()
+  private lazy var hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+
+  /// A hold, not a drag, so a finger that only passes over the chart still scrolls the page.
+  @objc private func held(_ gesture: UILongPressGestureRecognizer) {
+    switch gesture.state {
+    case .began, .changed:
+      guard bounds.width > 0 else { return }
+      let x = min(max(gesture.location(in: self).x, 0), bounds.width)
+      cursor.backgroundColor = cursorColor
+      cursor.frame = CGRect(x: min(x, bounds.width - 1), y: 0, width: 1, height: bounds.height)
+      cursor.isHidden = false
+      scrubbed?(Double(x / bounds.width))
+    default:
+      cursor.isHidden = true
+      scrubbed?(nil)
+    }
+  }
+
   override init(frame: CGRect) {
     super.init(frame: frame)
     isOpaque = false
     contentMode = .redraw
+    cursor.isHidden = true
+    cursor.isUserInteractionEnabled = false
+    addSubview(cursor)
+    hold.minimumPressDuration = 0.15
+    hold.isEnabled = false
+    addGestureRecognizer(hold)
   }
 
   required init?(coder: NSCoder) { return nil }

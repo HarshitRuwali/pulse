@@ -60,7 +60,7 @@ export function Button({ title, onPress, isEnabled = true, isPrimary = false, is
   const { p, hairline } = useTheme()
   return (
     <Press label={isBusy ? `${title}, working` : title} onPress={onPress} isEnabled={isEnabled && !isBusy}
-      layout={{ height: 46, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center', borderWidth: isPrimary ? 0 : 1 }}
+      layout={{ minHeight: 46, paddingHorizontal: 18, paddingVertical: 8, alignItems: 'center', justifyContent: 'center', borderWidth: isPrimary ? 0 : 1 }}
       style={{ background: isPrimary ? p.accent : p.raised, cornerRadius: 23, borderColor: hairline }}>
       <Body size={15} weight="semibold" tone={isPrimary ? 'onAccent' : 'text'} lines={1}>{isBusy ? 'Working…' : title}</Body>
     </Press>
@@ -133,7 +133,7 @@ export function HoldButton({ title, tone, isEnabled, onConfirm }: {
     <Touchable label={title} hint="Double tap to go on. You are asked for Face ID before anything happens."
       isEnabled={isEnabled} gestureRecognizers={gestures}
       onActivate={() => { if (action.current.isEnabled) action.current.onConfirm() }}
-      layout={{ height: 56, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: 1 }}
+      layout={{ minHeight: 56, paddingVertical: 12, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: 1 }}
       style={{ background: rgba(p[tone], 0.14), cornerRadius: 28, borderColor: hairline, opacity: isEnabled ? 1 : 0.4 }}>
       <View ref={fill} isUserInteractionEnabled={false}
         layout={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}

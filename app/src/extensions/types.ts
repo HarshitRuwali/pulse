@@ -12,7 +12,19 @@ export interface ExtensionField {
   secret: boolean
   required: boolean
   defaultValue?: string
+  /** Holds several entries, one a line. What is entered is added to what is saved. */
+  isList?: boolean
 }
+
+/** Works on the phone's own crypto. Text is taken as UTF-8, and all results are lowercase hex. */
+export interface Crypto {
+  sha256(text: string): string
+  hmacSha256(keyHex: string, text: string): string
+  randomHex(bytes: number): string
+}
+
+/** One entry of a list field, safe to show. */
+export interface ListEntry { id: string; title: string; subtitle: string }
 
 /** normal: one confirmation. disruptive: says what stops. destructive: may lose data. */
 export type Risk = 'normal' | 'disruptive' | 'destructive'
@@ -21,6 +33,8 @@ export type Risk = 'normal' | 'disruptive' | 'destructive'
 export interface Resource {
   id: string
   name: string
+  /** The Grafana host it runs on, when the extension knows. Without it, hosts match by `name`. */
+  host?: string
   /** Short type for people, such as "VM 104" or "CT 101". */
   detail: string
   status: 'running' | 'stopped' | 'paused' | 'unknown'
@@ -45,6 +59,8 @@ export type TaskState =
   | { state: 'running' }
   | { state: 'succeeded' }
   | { state: 'failed'; message: string }
+  /** It was started, and nobody can say how it ended. */
+  | { state: 'unknown'; message: string }
 
 /** A started action. `poll` asks for its real result. */
 export interface TaskHandle {
@@ -67,5 +83,9 @@ export interface Extension {
   summary: string
   fields: ExtensionField[]
   /** Throws an Error with a message for people when a value is wrong. */
-  open(values: Record<string, string>, transport: Transport): ExtensionSession
+  open(values: Record<string, string>, transport: Transport, crypto: Crypto): ExtensionSession
+  /** For a list field: adds or replaces entries. Throws an Error for people when one is wrong. */
+  addToList?(saved: string, entered: string): string
+  removeFromList?(saved: string, id: string): string
+  listEntries?(saved: string): ListEntry[]
 }

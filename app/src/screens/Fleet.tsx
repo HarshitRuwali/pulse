@@ -1,13 +1,16 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { View } from 'nitro-ui-renderer'
 import { needsAttention } from '../core/alerts'
 import { fleetHeadline, fleetHistory, fleetOrder, type FleetHistory, type HostHistory } from '../core/fleet'
 import type { HostSummary } from '../core/types'
+import { widgetData } from '../core/widget'
+import { isDemo } from '../demo'
 import { format } from '../core/units'
 import { extensions } from '../extensions/registry'
 import { kit, store } from '../state/device'
 import { useAppState, useLoad } from '../state/hooks'
-import { loadColor } from '../theme/themes'
+import { ageNote, isStale, useAlerts, useHosts } from '../state/queries'
+import { loadColor, themeById } from '../theme/themes'
 import { Sparkline } from '../ui/charts'
 import { Card, Dot, Empty, Field, Icon, Loading, Meter, Notice, Page, Segmented } from '../ui/parts'
 import { Press, TextButton } from '../ui/press'
@@ -24,24 +27,34 @@ export function Fleet() {
   const { p } = useTheme()
   const settings = useAppState((s) => s.settings)
   const enabled = useAppState((s) => s.extensions)
+  const favourites = useAppState((s) => s.favourites.hosts)
   const [layout, setLayout] = useState<Layout>('graphs')
   const [search, setSearch] = useState('')
   const [forgotten, setForgotten] = useState(0)
 
-  const hosts = useLoad('hosts', async (api, signal) => ({ fetched: await api.hosts(signal), source: store.getState().settings }))
-  const alerts = useLoad('alerts', (api, signal) => api.alerts(signal))
+  const hosts = useHosts()
+  const alerts = useAlerts()
   const history = useLoad('fleet-history', (api, signal) => fleetHistory(api, settings?.hostLabel ?? 'host', Date.now(), signal))
 
   const all = useMemo(
-    () => (hosts.data ? fleetOrder(store.withKnownHosts(hosts.data.fetched, hosts.data.source)) : undefined),
-    [hosts.data, forgotten])
+    () => (hosts.data ? fleetOrder(store.withKnownHosts(hosts.data.fetched, hosts.data.source), favourites) : undefined),
+    [hosts.data, forgotten, favourites])
   const shown = all?.filter((h) => h.name.toLowerCase().includes(search.trim().toLowerCase())) ?? []
-  const attention = alerts.data?.filter((a) => needsAttention(a.state)).length
+  // Unknown is not zero: a count that could not be read, or is from before, must not calm anyone.
+  const attention = alerts.error || isStale(alerts) ? undefined : alerts.data?.filter((a) => needsAttention(a.state)).length
+  const theme = useAppState((s) => s.theme)
+  useEffect(() => {
+    // Example data must not pass for the user's own machines on the home screen.
+    if (all === undefined || hosts.isSaved || hosts.loadedAt === undefined || isDemo(settings?.baseURL)) return
+    kit.setWidgetData(widgetData(all, attention, history.data?.total, themeById(theme), hosts.loadedAt))
+  }, [all, attention, history.data, theme])
 
   return (
     <Page title="fleet" hasDock
       right={<Segmented value={layout} onChange={setLayout} options={[{ id: 'graphs', title: 'Graphs' }, { id: 'list', title: 'List' }]} />}>
-      {hosts.error ? <Notice message={explain(hosts.error)} onRetry={hosts.reload} /> : undefined}
+      {hosts.error ? <Notice message={explain(hosts.error) + ageNote(hosts)} onRetry={hosts.reload} /> : undefined}
+      {!hosts.error && isStale(hosts) ? <Notice message={`Checking now.${ageNote(hosts)}`} /> : undefined}
+      {!hosts.error && alerts.error ? <Notice message={`Alerts could not be read. ${explain(alerts.error)}`} onRetry={alerts.reload} /> : undefined}
       {all === undefined
         ? (hosts.error ? undefined : <Loading what="machines" />)
         : all.length === 0
@@ -52,7 +65,7 @@ export function Fleet() {
       {all && all.length > 0 && shown.length === 0 ? <Empty title="no match" message={`No machine is called “${search.trim()}”.`} /> : undefined}
       {layout === 'graphs'
         ? shown.map((host) => (
-          <HostCard key={host.name} host={host} history={history.data} onPress={() => { nav.push('Host', { name: host.name }) }}
+          <HostCard key={host.name} host={host} isFavourite={favourites.includes(host.name)} history={history.data} onPress={() => { nav.push('Host', { name: host.name }) }}
             onForget={() => { store.forgetHost(host.name); setForgotten((n) => n + 1) }} />
         ))
         : shown.length > 0 ? (
@@ -108,7 +121,7 @@ function detail(host: HostSummary, history: HostHistory | undefined): string {
   ].filter(Boolean).join(' · ')
 }
 
-function HostCard({ host, history, onPress, onForget }: { host: HostSummary; history: FleetHistory | undefined; onPress: () => void; onForget: () => void }) {
+function HostCard({ host, isFavourite, history, onPress, onForget }: { host: HostSummary; isFavourite: boolean; history: FleetHistory | undefined; onPress: () => void; onForget: () => void }) {
   const { p } = useTheme()
   const mine = history?.byHost[host.name]
   const lines = [mine?.cpu, mine?.memory].filter((s) => s !== undefined)
@@ -119,7 +132,9 @@ function HostCard({ host, history, onPress, onForget }: { host: HostSummary; his
         onPress={onPress} layout={{ gap: 7 }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 4 }}>
           <Dot color={host.isUp ? p.green : p.red} />
-          <Display size={13} tone="label" layout={{ flex: 1, flexShrink: 1 }}>{host.name}</Display>
+          <Display size={13} tone="label" layout={{ flexShrink: 1 }}>{host.name}</Display>
+          {isFavourite ? <Icon name="star.fill" size={9} color={p.accentHi} /> : undefined}
+          <View layout={{ flex: 1 }} />
           <Figure size={11.5} color={host.isUp ? p.faint : p.red}>{detail(host, mine)}</Figure>
           <Icon name="chevron.right" size={10} color={p.faint} />
         </View>

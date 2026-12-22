@@ -26,19 +26,33 @@ export declare class PulseKit extends HybridObject {
   /** Speaks a message to VoiceOver users. */
   announce(message: string): void
   readonly reduceMotion: boolean
+  /** The user's text size against the standard one: 1 is standard, larger is larger. */
+  readonly textScale: number
+  onTextScaleChanged: (() => void) | undefined
+
+  // Crypto for signing requests. Text is UTF-8; everything else is lowercase hex.
+  sha256(text: string): string
+  hmacSha256(keyHex: string, text: string): string
+  randomHex(bytes: number): string
 
   // Background alert checks. AlertWatch.swift in the app target does the work.
   notificationPermission(): Promise<NotificationPermission>
   /** Asks once; later calls answer with the choice already made. */
   requestNotifications(): Promise<NotificationPermission>
-  /** Starts checking this server, or stops when the address is undefined. The token is read from the Keychain. */
-  watchAlerts(address: string | undefined, hostLabel: string): void
+  /**
+   * Starts checking this server in the background, or stops when the address is undefined.
+   * It keeps the widgets current, and also notifies when `notifies` is on. The token is
+   * read from the Keychain.
+   */
+  watchAlerts(address: string | undefined, hostLabel: string, prometheusUID: string | undefined, notifies: boolean): void
   /** Alerts now on screen, by id with their names, so they are not announced again. */
   markAlertsSeen(ids: string[], names: string[]): void
   /** When the last background check finished, in epoch milliseconds. */
   readonly lastAlertCheck: number | undefined
   /** Called when a notification is tapped, for a running app. */
   onOpenedFromNotification: (() => void) | undefined
+  /** Hands the widgets a FleetSnapshot as JSON, or clears them. */
+  setWidgetData(json: string | undefined): void
   /** True once after the user opened the app from a notification. */
   takeOpenedFromNotification(): boolean
 }

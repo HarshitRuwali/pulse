@@ -40,3 +40,21 @@ export function linePoints(points: readonly TimePoint[], range: PlotRange): numb
   }
   return result
 }
+
+/** The value closest in time, or undefined inside a gap. */
+export function valueAt(points: readonly TimePoint[], at: number): number | undefined {
+  let low = 0
+  let high = points.length - 1
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if ((points[middle]?.date ?? 0) < at) low = middle + 1
+    else high = middle
+  }
+  const [before, after] = [points[low - 1], points[low]]
+  const nearest = before && after ? (at - before.date < after.date - at ? before : after) : after ?? before
+  if (!nearest) return undefined
+  const step = before && after ? after.date - before.date : Infinity
+  const usual = points.length > 1 ? ((points.at(-1)?.date ?? 0) - (points[0]?.date ?? 0)) / (points.length - 1) : Infinity
+  if (Number.isFinite(step) && step > usual * 3 && Math.abs(nearest.date - at) > usual) return undefined
+  return Number.isFinite(nearest.value) ? nearest.value : undefined
+}

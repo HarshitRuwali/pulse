@@ -7,9 +7,10 @@ import { format } from '../core/units'
 import { extensions } from '../extensions/registry'
 import { store } from '../state/device'
 import { useAppState, useLoad } from '../state/hooks'
+import { ageNote, useAlerts, useHosts } from '../state/queries'
 import { Plot } from '../ui/charts'
 import { Button } from '../ui/press'
-import { Card, Dot, Loading, Notice, Page, Section, Segmented } from '../ui/parts'
+import { Card, Dot, Loading, Notice, Page, Section, Segmented, Star } from '../ui/parts'
 import { Body, Display, Figure } from '../ui/text'
 import { useTheme } from '../ui/theme'
 import { VitalsCard } from '../ui/vitals'
@@ -25,17 +26,20 @@ export function Host({ route }: { route: { params: { name: string } } }) {
   const [range, setRange] = useState<TimeRange>('1h')
   const settings = useAppState((s) => s.settings)
   const enabled = useAppState((s) => s.extensions)
+  const isFavourite = useAppState((s) => s.favourites.hosts.includes(name))
   const label = settings?.hostLabel ?? 'host'
   const selector = hostSelector(label, name)
 
-  const hosts = useLoad('hosts', async (api, signal) => ({ fetched: await api.hosts(signal), source: store.getState().settings }))
-  const alerts = useLoad('alerts', (api, signal) => api.alerts(signal))
+  const hosts = useHosts()
+  const alerts = useAlerts()
   const host = hosts.data ? store.withKnownHosts(hosts.data.fetched, hosts.data.source).find((h) => h.name === name) : undefined
   const mine = alerts.data?.filter((a) => a.labels[label] === name && a.state !== 'normal') ?? []
 
   return (
-    <Page title={name} onBack={() => { nav.goBack() }}>
-      {hosts.error ? <Notice message={explain(hosts.error)} onRetry={hosts.reload} /> : undefined}
+    <Page title={name} onBack={() => { nav.goBack() }}
+      right={<Star name={name} isOn={isFavourite} onPress={() => { store.toggleFavourite('hosts', name) }} />}>
+      {hosts.error ? <Notice message={explain(hosts.error) + ageNote(hosts)} onRetry={hosts.reload} /> : undefined}
+      {!hosts.error && hosts.isSaved ? <Notice message={`Checking now.${ageNote(hosts)}`} /> : undefined}
       {!hosts.data && !hosts.error ? <Loading what="machine" /> : undefined}
       {hosts.data ? <Vitals host={host} /> : undefined}
       {mine.length > 0 ? <Section title="alerts" detail={String(mine.length)}><AlertRows alerts={mine} onHost /></Section> : undefined}

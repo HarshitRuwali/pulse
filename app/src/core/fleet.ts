@@ -61,8 +61,9 @@ export function fleetHeadline(hosts: readonly HostSummary[], alerts: number | un
   return { mood: 'calm', text: 'all quiet.' }
 }
 
-/** Down first, then by name. */
-export function fleetOrder(hosts: readonly HostSummary[]): HostSummary[] {
+/** Down first, then favourites, then the rest, each by name. */
+export function fleetOrder(hosts: readonly HostSummary[], favourites: readonly string[] = []): HostSummary[] {
+  const rank = (h: HostSummary) => (!h.isUp ? 0 : favourites.includes(h.name) ? 1 : 2)
   const sorted = sortByName([...hosts])
-  return [...sorted.filter((h) => !h.isUp), ...sorted.filter((h) => h.isUp)]
+  return [0, 1, 2].flatMap((wanted) => sorted.filter((h) => rank(h) === wanted))
 }

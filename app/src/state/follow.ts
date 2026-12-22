@@ -22,6 +22,7 @@ export async function follow(
       const state = await task.poll(signal)
       if (state.state === 'succeeded') return { kind: 'succeeded' }
       if (state.state === 'failed') return { kind: 'failed', message: state.message }
+      if (state.state === 'unknown') return { kind: 'unknown', message: state.message }
       lastError = undefined
     } catch (error) {
       if (isAbort(error)) break

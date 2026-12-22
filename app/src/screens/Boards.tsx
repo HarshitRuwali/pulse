@@ -12,7 +12,7 @@ import { store } from '../state/device'
 import { useAppState, useLoad } from '../state/hooks'
 import { Plot } from '../ui/charts'
 import { Press, TextButton } from '../ui/press'
-import { Card, Divider, Empty, Field, Icon, Loading, Meter, Notice, Page, Row, Section, Segmented } from '../ui/parts'
+import { Card, Divider, Empty, Field, Icon, Loading, Meter, Notice, Page, Row, Section, Segmented, Star } from '../ui/parts'
 import { Body, Display, Figure } from '../ui/text'
 import { useTheme } from '../ui/theme'
 import { explain } from './errors'
@@ -26,6 +26,8 @@ export function Boards() {
   const boards = useLoad('boards', (api, signal) => api.searchDashboards(undefined, signal))
   const wanted = search.trim().toLowerCase()
   const shown = (boards.data ?? []).filter((b) => [b.title, b.folder ?? '', ...b.tags].join(' ').toLowerCase().includes(wanted))
+  const favourites = useAppState((s) => s.favourites.boards)
+  const chosen = sortByName(shown.filter((b) => favourites.includes(b.uid)).map((b) => ({ ...b, name: b.title })))
   const folders = sortByName([...new Set(shown.map((b) => b.folder ?? 'General'))].map((name) => ({ name })))
   return (
     <Page title="boards" hasDock>
@@ -33,6 +35,18 @@ export function Boards() {
       {boards.error ? <Notice message={explain(boards.error)} onRetry={boards.reload} /> : undefined}
       {!boards.data && !boards.error ? <Loading what="dashboards" /> : undefined}
       {boards.data && shown.length === 0 ? <Empty title="no boards" message={wanted ? 'Nothing matches that search.' : 'Grafana has no dashboards this token can see.'} /> : undefined}
+      {chosen.length > 0 ? (
+        <Section title="favourites">
+          <Card padding={0}>
+            {chosen.map((board, i) => (
+              <View key={board.uid}>
+                {i > 0 ? <Divider /> : undefined}
+                <Row title={board.title} subtitle={board.folder ?? 'General'} onPress={() => { nav.push('Board', { board }) }} />
+              </View>
+            ))}
+          </Card>
+        </Section>
+      ) : undefined}
       {folders.map(({ name }) => {
         const inFolder = sortByName(shown.filter((b) => (b.folder ?? 'General') === name).map((b) => ({ ...b, name: b.title })))
         return (
@@ -55,6 +69,7 @@ export function Boards() {
 export function Board({ route }: { route: { params: { board: DashboardRef } } }) {
   const nav = useNav()
   const { board } = route.params
+  const isFavourite = useAppState((s) => s.favourites.boards.includes(board.uid))
   const [range, setRange] = useState<TimeRange>('1h')
   const loaded = useLoad(`board:${board.uid}`, (api, signal) => api.dashboard(board.uid, signal))
   const { variables, isReady, error, select } = useVariables(board.uid, loaded.data?.variables, range)
@@ -68,7 +83,8 @@ export function Board({ route }: { route: { params: { board: DashboardRef } } })
     else groups.push({ title: panel.rowTitle, panels: [panel] })
   }
   return (
-    <Page title={board.title} onBack={() => { nav.goBack() }}>
+    <Page title={board.title} onBack={() => { nav.goBack() }}
+      right={<Star name={board.title} isOn={isFavourite} onPress={() => { store.toggleFavourite('boards', board.uid) }} />}>
       {loaded.error ? <Notice message={explain(loaded.error)} onRetry={loaded.reload} /> : undefined}
       {error ? <Notice message={`Some variables could not be read. ${explain(error)}`} /> : undefined}
       {variables.map((v) => <VariablePicker key={v.name} variable={v} onSelect={(values) => { select(v.name, values) }} />)}

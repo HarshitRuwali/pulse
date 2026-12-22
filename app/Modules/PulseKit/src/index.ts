@@ -36,6 +36,8 @@ export interface ChartViewProps extends Omit<SharedViewProps, 'children'> {
   rules?: ChartRule[]
   lineWidth?: number
   label: string
+  cursorColor?: ColorValue
+  onScrub?: (x: number | undefined) => void
 }
 
 declare module 'nitro-ui-renderer' {
@@ -79,5 +81,7 @@ export const ChartView = registerView('PulseChart', () => new NativeChart(), {
   lines: (view, value) => { view.lines = value },
   rules: (view, value) => { view.rules = value ?? [] },
   lineWidth: (view, value) => { view.lineWidth = value ?? 1.75 },
+  cursorColor: (view, value) => { view.cursorColor = value === undefined ? 0x808080ff : processColor(value) },
+  onScrub: (view, value) => { view.onScrub = value },
   label: (view, value) => { view.label = value },
 })

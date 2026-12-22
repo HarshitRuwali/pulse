@@ -8,7 +8,8 @@ import { AbortError, type Transport } from '../core/http'
 import { merge, scope } from '../core/knownHosts'
 import type { ConnectionSettings, DatasourceRef, GrafanaAPI, HostSummary } from '../core/types'
 import { extensionById, extensions } from '../extensions/registry'
-import type { ExtensionSession } from '../extensions/types'
+import type { Crypto, ExtensionSession, ListEntry } from '../extensions/types'
+import { DEMO, isDemo } from '../demo'
 import { themeById, type ThemeId } from '../theme/themes'
 
 export interface Storage {
@@ -22,7 +23,7 @@ export interface Secrets {
   set(key: string, value: string): void
   delete(key: string): void
 }
-export interface Device { storage: Storage; secrets: Secrets; transport: Transport }
+export interface Device { storage: Storage; secrets: Secrets; transport: Transport; crypto: Crypto }
 
 export type Appearance = 'system' | 'light' | 'dark'
 export interface ExtensionConfig {
@@ -30,6 +31,19 @@ export interface ExtensionConfig {
   values: Record<string, string>
   /** Host name to resource id chosen by hand. An empty string means none. */
   links: Record<string, string>
+}
+export interface Favourites { hosts: string[]; boards: string[] }
+/** One thing done from this phone. */
+export interface HistoryEntry {
+  id: number
+  at: number
+  /** What it was done with, such as "Proxmox VE". */
+  via: string
+  target: string
+  action: string
+  /** `refused` means nothing was sent. */
+  result: 'started' | 'succeeded' | 'failed' | 'unknown' | 'refused'
+  message?: string
 }
 export interface AppState {
   /** The phone's secrets could not be read yet, so nothing else here can be trusted. */
@@ -43,9 +57,14 @@ export interface AppState {
   /** Check for alerts in the background and notify. */
   notifies: boolean
   extensions: Record<string, ExtensionConfig>
+  /** Of the current server. */
+  favourites: Favourites
+  /** Newest first. */
+  history: HistoryEntry[]
 }
 
 const TOKEN = 'grafana-token'
+const HISTORY_LIMIT = 200
 const REFRESH = { min: 10, max: 300, initial: 30 }
 const secretKey = (extension: string, field: string) => `extension.${extension}.${field}`
 
@@ -84,6 +103,16 @@ function readExtensions(storage: Storage): Record<string, ExtensionConfig> {
     result[id] = { values: strings(record(saved)['values']), links: strings(record(saved)['links']) }
   }
   return result
+}
+
+const names = (value: unknown): string[] => (Array.isArray(value) ? value.filter((n): n is string => typeof n === 'string') : [])
+
+function readHistory(storage: Storage): HistoryEntry[] {
+  const saved = readJSON(storage, 'history')
+  if (!Array.isArray(saved)) return []
+  return (saved as HistoryEntry[]).filter((e) => typeof e?.at === 'number' && typeof e.target === 'string' && typeof e.action === 'string')
+    // The app was closed while this one ran.
+    .map((e) => (e.result === 'started' ? { ...e, result: 'unknown', message: 'Pulse was closed before the result was known.' } : e))
 }
 
 export class AppStore {
@@ -137,6 +166,8 @@ export class AppStore {
       refreshSeconds: refresh >= REFRESH.min && refresh <= REFRESH.max ? refresh : REFRESH.initial,
       notifies: storage.getString('notifies') === 'yes',
       extensions: readExtensions(storage),
+      favourites: this.readFavourites(settings),
+      history: readHistory(storage),
     }
   }
 
@@ -197,6 +228,8 @@ export class AppStore {
     }
     checkCurrent()
 
+    // Example machines must not stay beside real ones: their actions look the same.
+    if (saved && isDemo(saved.baseURL) !== isDemo(baseURL)) this.signOut()
     this.device.secrets.set(TOKEN, newToken)
     this.token = newToken
     this.saveSettings({
@@ -210,7 +243,7 @@ export class AppStore {
 
   private saveSettings(settings: ConnectionSettings): void {
     this.device.storage.set('settings', JSON.stringify(settings))
-    this.current = { ...this.current, settings }
+    this.current = { ...this.current, settings, favourites: this.readFavourites(settings) }
     this.rebuildClient()
     this.update({ connectionID: this.current.connectionID + 1 })
   }
@@ -227,21 +260,84 @@ export class AppStore {
     this.attempt++
     const { storage } = this.device
     this.deleteAllSecrets()
-    for (const key of ['settings', 'knownHosts', 'extensions']) storage.remove(key)
+    for (const key of ['settings', 'knownHosts', 'extensions', 'favourites', 'history', 'snapshots']) storage.remove(key)
     this.sessions.clear()
     this.token = ''
     const { settings: _removed, ...rest } = this.current
     this.current = rest
     this.rebuildClient()
-    this.update({ connectionID: this.current.connectionID + 1, extensions: {} })
+    this.update({ connectionID: this.current.connectionID + 1, extensions: {}, favourites: { hosts: [], boards: [] }, history: [] })
+  }
+
+  /** Example data with no server. Leaving it is signing out. */
+  async startDemo(): Promise<void> {
+    await this.connect(DEMO.grafana.address, DEMO.grafana.token, 'host')
+    await this.saveExtension('proxmox', DEMO.proxmox)
+  }
+
+  // Favourites
+
+  private readFavourites(settings: ConnectionSettings | undefined): Favourites {
+    const saved = settings ? record(record(readJSON(this.device.storage, 'favourites'))[settings.baseURL]) : {}
+    return { hosts: names(saved['hosts']), boards: names(saved['boards']) }
+  }
+  toggleFavourite(kind: keyof Favourites, id: string): void {
+    const { settings, favourites } = this.current
+    if (!settings) return
+    const list = favourites[kind]
+    const next = { ...favourites, [kind]: list.includes(id) ? list.filter((n) => n !== id) : [...list, id] }
+    const all = record(readJSON(this.device.storage, 'favourites'))
+    this.device.storage.set('favourites', JSON.stringify({ ...all, [settings.baseURL]: next }))
+    this.update({ favourites: next })
+  }
+
+  // The last good answers, for when the server cannot be reached
+
+  /** Another datasource is another set of machines, even on the same server. */
+  private snapshotScope(settings: ConnectionSettings): string {
+    return [scope(settings), settings.prometheusUID ?? '', settings.lokiUID ?? ''].join('|')
+  }
+  saveSnapshot(name: string, data: unknown, at: number): void {
+    const { settings } = this.current
+    if (!settings) return
+    const saved = record(readJSON(this.device.storage, 'snapshots'))
+    // One server at a time: another one's data must never be shown for this one.
+    const wanted = this.snapshotScope(settings)
+    const mine = saved['scope'] === wanted ? saved : { scope: wanted }
+    this.device.storage.set('snapshots', JSON.stringify({ ...mine, [name]: { at, data } }))
+  }
+  readSnapshot(name: string): { data: unknown; at: number } | undefined {
+    const { settings } = this.current
+    const saved = record(readJSON(this.device.storage, 'snapshots'))
+    if (!settings || saved['scope'] !== this.snapshotScope(settings)) return undefined
+    const { at, data } = record(saved[name])
+    return typeof at === 'number' && data !== undefined ? { at, data } : undefined
+  }
+
+  // What was done from this phone
+
+  recordAction(entry: Pick<HistoryEntry, 'via' | 'target' | 'action'>): number {
+    // Never used again, also after signing out: a late result must not land on another entry.
+    const id = Date.now() * 1000 + Math.floor(Math.random() * 1000)
+    this.writeHistory([{ ...entry, id, at: Date.now(), result: 'started' as const }, ...this.current.history].slice(0, HISTORY_LIMIT))
+    return id
+  }
+  finishAction(id: number, result: HistoryEntry['result'], message?: string): void {
+    this.writeHistory(this.current.history.map((e) => (e.id === id ? { ...e, result, ...(message ? { message } : {}) } : e)))
+  }
+  private writeHistory(history: HistoryEntry[]): void {
+    // Signed out meanwhile: what was cleared stays cleared.
+    if (!this.current.settings) return
+    this.device.storage.set('history', JSON.stringify(history))
+    this.update({ history })
   }
 
   // Remembered hosts
 
   private readKnown(): Record<string, string[]> {
     const all: Record<string, string[]> = {}
-    for (const [key, names] of Object.entries(record(readJSON(this.device.storage, 'knownHosts')))) {
-      if (Array.isArray(names)) all[key] = names.filter((n): n is string => typeof n === 'string')
+    for (const [key, list] of Object.entries(record(readJSON(this.device.storage, 'knownHosts')))) {
+      if (Array.isArray(list)) all[key] = names(list)
     }
     return all
   }
@@ -281,18 +377,22 @@ export class AppStore {
   async saveExtension(id: string, entered: Record<string, string>): Promise<string> {
     const extension = extensionById(id)
     if (!extension) throw new Error('This extension is not in the app.')
+    if (isDemo(this.current.settings?.baseURL) && entered !== DEMO.proxmox) {
+      throw new Error('This is example data. Sign out first, then connect your own systems.')
+    }
     const saved = this.current.extensions[id]
     const values: Record<string, string> = {}
     for (const field of extension.fields) values[field.key] = (entered[field.key] ?? '').trim()
     const sameServer = saved !== undefined && saved.values['baseURL'] === values['baseURL']
     for (const field of extension.fields) {
-      if (field.secret && values[field.key] === '' && sameServer) {
-        values[field.key] = this.device.secrets.get(secretKey(id, field.key)) ?? ''
-      }
+      const saved = field.secret && sameServer ? this.device.secrets.get(secretKey(id, field.key)) ?? '' : ''
+      const entered = values[field.key] ?? ''
+      if (field.isList && extension.addToList) values[field.key] = entered === '' ? saved : extension.addToList(saved, entered)
+      else if (field.secret && entered === '') values[field.key] = saved
       if (field.required && values[field.key] === '') throw new Error(`${field.label} is missing.`)
     }
     const mine = ++this.attempt
-    const session = extension.open(values, this.device.transport)
+    const session = extension.open(values, this.device.transport, this.device.crypto)
     const summary = await session.check()
     if (mine !== this.attempt) throw new AbortError()
 
@@ -323,12 +423,34 @@ export class AppStore {
       if (field.secret) values[field.key] = this.device.secrets.get(secretKey(id, field.key)) ?? ''
     }
     try {
-      const session = extension.open(values, this.device.transport)
+      const session = extension.open(values, this.device.transport, this.device.crypto)
       this.sessions.set(id, session)
       return session
     } catch {
       return undefined
     }
+  }
+
+  /** What a list field holds, without its secrets. */
+  listEntries(id: string, field: string): ListEntry[] {
+    if (!this.current.extensions[id]) return []
+    try {
+      return extensionById(id)?.listEntries?.(this.device.secrets.get(secretKey(id, field)) ?? '') ?? []
+    } catch {
+      return []
+    }
+  }
+  removeListEntry(id: string, field: string, entry: string): void {
+    const extension = extensionById(id)
+    if (!extension?.removeFromList || !this.current.extensions[id]) return
+    const left = extension.removeFromList(this.device.secrets.get(secretKey(id, field)) ?? '', entry)
+    if (left.trim() === '') { this.removeExtension(id); return }
+    this.attempt++
+    this.device.secrets.set(secretKey(id, field), left)
+    this.sessions.delete(id)
+    const config = this.current.extensions[id]
+    // A new object, so screens that show the list see that it changed.
+    this.writeExtensions({ ...this.current.extensions, ...(config ? { [id]: { ...config } } : {}) })
   }
 
   removeExtension(id: string): void {

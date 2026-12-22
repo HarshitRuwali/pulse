@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { View } from 'nitro-ui-renderer'
 import { isAbort } from '../core/http'
+import { isDemo } from '../demo'
 import { extensionById, extensions } from '../extensions/registry'
 import { kit, store } from '../state/device'
 import { useAppState, useForeground, useLoad } from '../state/hooks'
@@ -58,6 +59,7 @@ export function Setup() {
         <Body tone="dim" color={p.dim}>Connect Grafana to see them.</Body>
       </View>
       <ConnectForm />
+      <TryDemo />
       <Section title="where to get a token">
         <Card gap={6}>
           <Body size={13.5} tone="dim">1. In Grafana, open Administration, Users and access, Service accounts.</Body>
@@ -67,6 +69,25 @@ export function Setup() {
       </Section>
       <Section title="look"><ThemePicker /></Section>
     </Page>
+  )
+}
+
+/** Shows the whole app without a server. */
+function TryDemo() {
+  const [isBusy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string>()
+  const start = async () => {
+    setBusy(true)
+    try { await store.startDemo() } catch (error) {
+      if (!isAbort(error)) setProblem(error instanceof Error ? error.message : String(error))
+      setBusy(false)
+    }
+  }
+  return (
+    <View layout={{ gap: 10 }}>
+      <Button title="Look around with example data" isBusy={isBusy} onPress={() => { void start() }} />
+      {problem ? <Notice tone="red" message={problem} /> : undefined}
+    </View>
   )
 }
 
@@ -86,6 +107,7 @@ export function Settings() {
     : []
   return (
     <Page title="settings" onBack={() => { nav.goBack() }}>
+      {isDemo(settings?.baseURL) ? <Notice message="This is example data. Sign out below to connect your own Grafana." /> : undefined}
       <Section title="look"><ThemePicker /></Section>
       <Section title="grafana" {...(about.data ? { detail: about.data.version } : {})}>
         {about.error ? <Notice message={explain(about.error)} onRetry={about.reload} /> : undefined}
@@ -121,7 +143,8 @@ export function Settings() {
           ))}
         </Card>
       </Section>
-      <Notifications />
+      <Section title="actions"><Card padding={0}><Row title="History" subtitle="What you did from this phone" onPress={() => { nav.push('History') }} /></Card></Section>
+      {isDemo(settings?.baseURL) ? undefined : <Notifications />}
       <Section title="refresh">
         <Segmented isWide value={String(seconds)} onChange={(id) => { store.setRefreshSeconds(Number(id)) }}
           options={[...new Set([10, 30, 60, 300, seconds])].sort((a, b) => a - b).map((s) => ({ id: String(s), title: s < 60 ? `${s} s` : `${Math.round(s / 60)} min` }))} />
@@ -175,7 +198,7 @@ function SignOut() {
   }, [isAsking])
   return (
     <View layout={{ alignItems: 'center', gap: 2 }}>
-      {isAsking ? <Body size={12.5} tone="dim" align="center">Removes the address, all tokens, remembered machines and extensions from this phone.</Body> : undefined}
+      {isAsking ? <Body size={12.5} tone="dim" align="center">Removes the address, all tokens, extensions, favourites and history from this phone.</Body> : undefined}
       <View layout={{ flexDirection: 'row' }}>
         <TextButton title={isAsking ? 'Yes, sign out' : 'Sign out'} tone="red" onPress={() => { if (isAsking) store.signOut(); else setAsking(true) }} />
         {isAsking ? <TextButton title="Keep" tone="dim" onPress={() => { setAsking(false) }} /> : undefined}
@@ -222,6 +245,8 @@ export function ExtensionPage({ route }: { route: { params: { id: string } } }) 
   const config = useAppState((s) => s.extensions[route.params.id])
   const values = useRef<Record<string, string>>({ ...config?.values })
   const [isBusy, setBusy] = useState(false)
+  /** A new number gives a list field a fresh, empty start after its entry was saved. */
+  const [saves, setSaves] = useState(0)
   const [message, setMessage] = useState<{ text: string; isError: boolean }>()
   if (!extension) return <Page title="extension" onBack={() => { nav.goBack() }}><Notice message="This extension is not in the app." /></Page>
   const save = async () => {
@@ -229,9 +254,11 @@ export function ExtensionPage({ route }: { route: { params: { id: string } } }) 
     setMessage(undefined)
     try {
       const summary = await store.saveExtension(extension.id, values.current)
+      for (const field of extension.fields) if (field.isList) values.current[field.key] = ''
+      setSaves((n) => n + 1)
       const count = (await store.session(extension.id)?.resources())?.length ?? 0
       setMessage(count > 0
-        ? { text: `Connected to ${summary}, ${count} machines`, isError: false }
+        ? { text: extension.fields.some((f) => f.isList) ? `Connected: ${summary}` : `Connected to ${summary}, ${count} machines`, isError: false }
         : { text: `Connected to ${summary}, but the token can see no machines. Check its permissions.`, isError: true })
     } catch (error) {
       if (!isAbort(error)) setMessage({ text: error instanceof Error ? error.message : String(error), isError: true })
@@ -247,22 +274,40 @@ export function ExtensionPage({ route }: { route: { params: { id: string } } }) 
           <Body layout={{ flex: 1, flexShrink: 1 }} tone="dim">{extension.summary}</Body>
         </View>
       </Card>
+      {extension.fields.filter((f) => f.isList).map((field) => {
+        const entries = store.listEntries(extension.id, field.key)
+        return entries.length > 0 ? (
+          <Section key={field.key} title="paired" detail={String(entries.length)}>
+            <Card padding={0}>
+              {entries.map((entry, i) => (
+                <View key={entry.id}>
+                  {i > 0 ? <Divider /> : undefined}
+                  <View layout={{ flexDirection: 'row', alignItems: 'center', paddingRight: 6 }}>
+                    <View layout={{ flex: 1, flexShrink: 1 }}><Row title={entry.title} subtitle={entry.subtitle} /></View>
+                    <TextButton title="Remove" tone="red" onPress={() => { store.removeListEntry(extension.id, field.key, entry.id) }} />
+                  </View>
+                </View>
+              ))}
+            </Card>
+          </Section>
+        ) : undefined
+      })}
       {extension.fields.map((field) => {
         const initial = field.secret ? '' : config?.values[field.key] ?? field.defaultValue ?? ''
         if (!field.secret) values.current[field.key] ??= initial
-        const placeholder = field.secret && config ? 'Saved. Leave blank to keep it' : field.placeholder ?? ''
+        const placeholder = field.isList ? field.placeholder ?? '' : field.secret && config ? 'Saved. Leave blank to keep it' : field.placeholder ?? ''
         return (
-          <Field key={field.key} title={field.label} label={field.label} secret={field.secret} placeholder={placeholder} defaultValue={initial}
+          <Field key={field.isList ? `${field.key}:${saves}` : field.key} title={field.label} label={field.label} secret={field.secret} placeholder={placeholder} defaultValue={initial}
             {...(field.help ? { help: field.help } : {})} {...(field.key === 'baseURL' ? { keyboard: 'url' as const } : {})}
             onChange={(text) => { values.current[field.key] = text }} />
         )
       })}
       <Button title={config ? 'Save' : 'Connect'} isPrimary isBusy={isBusy} onPress={() => { void save() }} />
       {message ? (message.isError ? <Notice tone="red" message={message.text} /> : <Body tone="green" align="center">{message.text}</Body>) : undefined}
-      {config ? <Button title="Show its machines" onPress={() => { nav.push('Resources', { extensionId: extension.id }) }} /> : undefined}
+      {config ? <Button title={extension.fields.some((f) => f.isList) ? 'Show everything' : 'Show its machines'} onPress={() => { nav.push('Resources', { extensionId: extension.id }) }} /> : undefined}
       {config ? (
         <View layout={{ alignItems: 'center' }}>
-          <TextButton title="Turn off and remove its token" tone="red" onPress={() => { store.removeExtension(extension.id); nav.goBack() }} />
+          <TextButton title={extension.fields.some((f) => f.isList) ? 'Turn off and remove all keys' : 'Turn off and remove its token'} tone="red" onPress={() => { store.removeExtension(extension.id); nav.goBack() }} />
         </View>
       ) : undefined}
     </Page>

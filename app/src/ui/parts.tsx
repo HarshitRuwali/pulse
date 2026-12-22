@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 import { Image, ScrollView, ScrollViewContent, View, useKeyboardInset, useSafeAreaInsets, type SymbolSource } from 'nitro-ui-renderer'
 import { NativeTextField, Touchable, type FieldProps } from 'app-pulsekit'
+import { isDemo } from '../demo'
+import { useAppState } from '../state/hooks'
 import { rgba } from '../theme/themes'
 import { Press, TextButton } from './press'
 import { Body, Display, Figure } from './text'
@@ -19,6 +21,7 @@ export function Page({ title, onBack, right, children, hasDock = false }: {
   const { p, hairline } = useTheme()
   const insets = useSafeAreaInsets()
   const keyboard = useKeyboardInset()
+  const isExample = useAppState((s) => isDemo(s.settings?.baseURL))
   const bottom = Math.max(keyboard, insets.bottom) + (hasDock && keyboard === 0 ? DOCK_SPACE : 24)
   return (
     <View layout={{ flex: 1 }} style={{ background: p.bg }}>
@@ -32,6 +35,7 @@ export function Page({ title, onBack, right, children, hasDock = false }: {
         <Touchable label={title} role="header" layout={{ flex: 1, flexShrink: 1 }}>
           <Display size={onBack ? 17 : 22}>{title}</Display>
         </Touchable>
+        {isExample ? <Figure size={10.5} tone="orange">example data</Figure> : undefined}
         {right}
       </View>
       <ScrollView contentInsetAdjustmentBehavior="never" layout={{ flex: 1 }} showsVerticalScrollIndicator={false}>
@@ -117,7 +121,7 @@ export function Segmented<T extends string>({ options, value, onChange, isWide =
     <View layout={{ flexDirection: 'row', padding: 2, ...(isWide ? {} : { alignSelf: 'flex-start' }) }} style={{ background: track, cornerRadius: 11 }}>
       {options.map((option) => (
         <Press key={option.id} label={option.title} isSelected={option.id === value} onPress={() => { onChange(option.id) }}
-          layout={{ height: 40, minWidth: 44, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', ...(isWide ? { flex: 1 } : {}) }}
+          layout={{ minHeight: 40, minWidth: 44, paddingVertical: 4, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', ...(isWide ? { flex: 1 } : {}) }}
           style={{ cornerRadius: 9, ...(option.id === value ? { background: p.raised } : {}) }}>
           <Body size={12.5} weight="medium" lines={1} tone={option.id === value ? 'text' : 'dim'}>{option.title}</Body>
         </Press>
@@ -127,13 +131,13 @@ export function Segmented<T extends string>({ options, value, onChange, isWide =
 }
 
 export function Field(props: Omit<FieldProps, 'textColor' | 'placeholderColor' | 'layout' | 'style'> & { title?: string; help?: string }) {
-  const { p, hairline } = useTheme()
+  const { p, hairline, textScale } = useTheme()
   const { title, help, ...field } = props
   return (
     <View layout={{ gap: 6 }}>
       {title ? <Body size={12.5} tone="dim" layout={{ marginLeft: 4 }}>{title}</Body> : undefined}
       <View layout={{ paddingHorizontal: 12, borderWidth: 1 }} style={{ background: p.surface, cornerRadius: 12, borderColor: hairline }}>
-        <NativeTextField {...field} textColor={p.text} placeholderColor={p.faint} layout={{ height: 46 }} />
+        <NativeTextField {...field} fontSize={15 * textScale} textColor={p.text} placeholderColor={p.faint} layout={{ height: Math.max(46, 34 * textScale) }} />
       </View>
       {help ? <Body size={12} tone="faint" layout={{ marginLeft: 4 }}>{help}</Body> : undefined}
     </View>
@@ -149,6 +153,17 @@ export function Notice({ message, onRetry, tone = 'orange' }: { message: string;
       <Body size={13} layout={{ flex: 1, flexShrink: 1 }}>{message}</Body>
       {onRetry ? <TextButton title="Retry" onPress={onRetry} /> : undefined}
     </View>
+  )
+}
+
+/** Marks something as a favourite. */
+export function Star({ isOn, name, onPress }: { isOn: boolean; name: string; onPress: () => void }) {
+  const { p } = useTheme()
+  return (
+    <Press label={isOn ? `Remove ${name} from favourites` : `Add ${name} to favourites`} isSelected={isOn} onPress={onPress}
+      layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+      <Icon name={isOn ? 'star.fill' : 'star'} size={18} color={isOn ? p.accentHi : p.faint} />
+    </Press>
   )
 }
 

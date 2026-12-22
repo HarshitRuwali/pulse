@@ -8,13 +8,16 @@ import { AlertPage, Alerts } from './screens/Alerts'
 import { Board, Boards } from './screens/Boards'
 import { ActionPage, LinkPage } from './screens/Controls'
 import { Fleet } from './screens/Fleet'
+import { HistoryPage } from './screens/History'
 import { Host } from './screens/Host'
 import { Logs, LogsPage } from './screens/Logs'
 import { ResourcePage, ResourcesPage } from './screens/Resources'
 import { useNav, type Routes } from './screens/routes'
 import { ExtensionPage, Settings, Setup } from './screens/Settings'
 import { kit, store } from './state/device'
-import { useAppState, useForeground, useLoad } from './state/hooks'
+import { useAppState, useForeground } from './state/hooks'
+import { useAlerts } from './state/queries'
+import { isDemo } from './demo'
 import { rgba } from './theme/themes'
 import { Icon, Loading, Page } from './ui/parts'
 import { Press } from './ui/press'
@@ -68,11 +71,12 @@ function Dock({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) => void }) {
   const nav = useNav()
   const { p, hairline, scheme } = useTheme()
   const insets = useSafeAreaInsets()
-  const alerts = useLoad('alerts', (api, signal) => api.alerts(signal))
+  const alerts = useAlerts()
   const urgent = alerts.data?.filter((a) => needsAttention(a.state))
   const attention = urgent?.length ?? 0
   useEffect(() => {
-    if (urgent) kit.markAlertsSeen(urgent.map((a) => alertKey(a.name, a.labels)), urgent.map((a) => a.name))
+    // An old answer would make the background check announce the difference.
+    if (urgent && !alerts.isSaved) kit.markAlertsSeen(urgent.map((a) => alertKey(a.name, a.labels)), urgent.map((a) => a.name))
   }, [alerts.data])
   const glass = {
     // Before iOS 26 there is no glass, so the surface is nearly opaque instead.
@@ -91,7 +95,7 @@ function Dock({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) => void }) {
               layout={{ flex: 1, height: 50, alignItems: 'center', justifyContent: 'center', gap: 4 }}
               style={{ cornerRadius: 25, ...(isSelected ? { background: p.accent } : {}) }}>
               <Icon name={icon} size={17} color={isSelected ? p.onAccent : p.dim} />
-              <Display size={10} color={isSelected ? p.onAccent : p.dim}>{id}</Display>
+              <Display isFixed size={10} color={isSelected ? p.onAccent : p.dim}>{id}</Display>
               {count > 0 ? (
                 <View layout={{ position: 'absolute', top: 3, right: 12, minWidth: 17, height: 17, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' }}
                   style={{ background: p.red, cornerRadius: 8.5 }}>
@@ -113,11 +117,15 @@ function Dock({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) => void }) {
 
 /** Keeps the background check pointed at the current server, and off after sign out. */
 function useAlertWatch() {
-  const address = useAppState((s) => (s.notifies ? s.settings?.baseURL : undefined))
+  const address = useAppState((s) => (isDemo(s.settings?.baseURL) ? undefined : s.settings?.baseURL))
+  const notifies = useAppState((s) => s.notifies)
+  const prometheus = useAppState((s) => s.settings?.prometheusUID)
   const label = useAppState((s) => s.settings?.hostLabel) ?? 'host'
   const isLocked = useAppState((s) => s.isLocked)
   // While locked there seems to be no server; acting on that would wipe what was known.
-  useEffect(() => { if (!isLocked) kit.watchAlerts(address, label) }, [address, label, isLocked])
+  useEffect(() => { if (!isLocked) kit.watchAlerts(address, label, prometheus, notifies) }, [address, label, prometheus, notifies, isLocked])
+  const isConnected = useAppState((s) => s.settings !== undefined)
+  useEffect(() => { if (!isLocked && !isConnected) kit.setWidgetData(undefined) }, [isLocked, isConnected])
 }
 
 export function App() {
@@ -136,6 +144,7 @@ export function App() {
           <Stack.Screen name="Logs" component={LogsPage} />
           <Stack.Screen name="Settings" component={Settings} />
           <Stack.Screen name="Extension" component={ExtensionPage} />
+          <Stack.Screen name="History" component={HistoryPage} />
           <Stack.Screen name="Resources" component={ResourcesPage} />
           <Stack.Screen name="Resource" component={ResourcePage} />
           <Stack.Screen name="Link" component={LinkPage} />

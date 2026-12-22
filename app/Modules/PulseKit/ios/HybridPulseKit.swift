@@ -1,9 +1,11 @@
+internal import CryptoKit
 internal import Foundation
 internal import LocalAuthentication
 internal import NitroModules
 internal import Security
 internal import UIKit
 internal import UserNotifications
+internal import WidgetKit
 
 final class HybridPulseKit: HybridPulseKitSpec {
   private func query(_ key: String) -> [String: Any] {
@@ -117,8 +119,13 @@ final class HybridPulseKit: HybridPulseKitSpec {
     return promise
   }
 
-  func watchAlerts(address: String?, hostLabel: String) throws {
+  func watchAlerts(address: String?, hostLabel: String, prometheusUID: String?, notifies: Bool) throws {
     let defaults = UserDefaults.standard
+    defaults.set(prometheusUID, forKey: "alertWatch.prometheusUID")
+    if notifies != defaults.bool(forKey: "alertWatch.notifies") {
+      defaults.set(notifies, forKey: "alertWatch.notifies")
+      if !notifies { UNUserNotificationCenter.current().setBadgeCount(0) }
+    }
     guard defaults.string(forKey: "alertWatch.address") != address || address == nil else {
       defaults.set(hostLabel, forKey: "alertWatch.hostLabel")
       return
@@ -141,12 +148,22 @@ final class HybridPulseKit: HybridPulseKitSpec {
     guard defaults.string(forKey: "alertWatch.address") != nil else { return }
     defaults.set(Dictionary(zip(ids, names), uniquingKeysWith: { first, _ in first }), forKey: "alertWatch.known")
     defaults.removeObject(forKey: "alertWatch.missing")
-    UNUserNotificationCenter.current().setBadgeCount(ids.count)
+    if defaults.bool(forKey: "alertWatch.notifies") { UNUserNotificationCenter.current().setBadgeCount(ids.count) }
   }
 
   var lastAlertCheck: Double? {
     let time = UserDefaults.standard.double(forKey: "alertWatch.lastCheck")
     return time > 0 ? time : nil
+  }
+
+  func setWidgetData(json: String?) throws {
+    guard let name = Bundle.main.object(forInfoDictionaryKey: "PulseAppGroup") as? String,
+          let shared = UserDefaults(suiteName: name)
+    else { return }
+    let data = json.map { Data($0.utf8) }
+    guard shared.data(forKey: "widget.fleet") != data else { return }
+    shared.set(data, forKey: "widget.fleet")
+    WidgetCenter.shared.reloadTimelines(ofKind: "fleet")
   }
 
   private var openedObserver: NSObjectProtocol?
@@ -164,6 +181,51 @@ final class HybridPulseKit: HybridPulseKitSpec {
   func takeOpenedFromNotification() throws -> Bool {
     defer { UserDefaults.standard.removeObject(forKey: "alertWatch.opened") }
     return UserDefaults.standard.bool(forKey: "alertWatch.opened")
+  }
+
+  // MARK: - Text size
+
+  var textScale: Double {
+    return Double(UIFontMetrics(forTextStyle: .body).scaledValue(for: 100)) / 100
+  }
+  private var textScaleObserver: NSObjectProtocol?
+  var onTextScaleChanged: (any Callback<(), Void>)? {
+    didSet {
+      textScaleObserver.map(NotificationCenter.default.removeObserver)
+      textScaleObserver = nil
+      guard let callback = onTextScaleChanged else { return }
+      textScaleObserver = NotificationCenter.default.addObserver(
+        forName: UIContentSizeCategory.didChangeNotification, object: nil, queue: .main
+      ) { _ in try? callback.callSync(()) }
+    }
+  }
+
+  // MARK: - Crypto
+
+  private static func hex(_ bytes: some Sequence<UInt8>) -> String {
+    return bytes.map { String(format: "%02x", $0) }.joined()
+  }
+  func sha256(text: String) throws -> String {
+    return Self.hex(SHA256.hash(data: Data(text.utf8)))
+  }
+  func hmacSha256(keyHex: String, text: String) throws -> String {
+    let digits = Array(keyHex.utf8)
+    var key = Data()
+    for index in stride(from: 0, to: digits.count, by: 2) {
+      guard index + 1 < digits.count, let pair = String(bytes: digits[index...index + 1], encoding: .ascii),
+            let byte = UInt8(pair, radix: 16)
+      else { throw RuntimeError("The key is not valid.") }
+      key.append(byte)
+    }
+    guard !key.isEmpty else { throw RuntimeError("The key is not valid.") }
+    return Self.hex(HMAC<SHA256>.authenticationCode(for: Data(text.utf8), using: SymmetricKey(data: key)))
+  }
+  func randomHex(bytes: Double) throws -> String {
+    var buffer = [UInt8](repeating: 0, count: Int(bytes))
+    guard SecRandomCopyBytes(kSecRandomDefault, buffer.count, &buffer) == errSecSuccess else {
+      throw RuntimeError("The phone could not make a random number.")
+    }
+    return Self.hex(buffer)
   }
 
   var reduceMotion: Bool {

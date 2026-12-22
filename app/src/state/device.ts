@@ -1,6 +1,7 @@
 import { PulseKit } from 'app-pulsekit'
 import { MMKV } from 'nitro-mmkv'
 import { AbortError, NetworkError, type Transport } from '../core/http'
+import { withDemo } from '../demo'
 import { AppStore } from './store'
 
 export const kit = new PulseKit()
@@ -11,7 +12,7 @@ const TIMEOUT_MS = 20_000
 
 // NitroUI's fetch drops Authorization when a redirect leaves the origin, which
 // the clients rely on. Cookies are off: every request carries its own token.
-const transport: Transport = async (request) => {
+const network: Transport = async (request) => {
   const controller = new AbortController()
   const cancel = () => { controller.abort() }
   if (request.signal?.aborted) throw new AbortError()
@@ -47,5 +48,10 @@ export const store = new AppStore({
     set: (key, value) => { kit.setSecret(key, value) },
     delete: (key) => { kit.deleteSecret(key) },
   },
-  transport,
+  transport: withDemo(network),
+  crypto: {
+    sha256: (text) => kit.sha256(text),
+    hmacSha256: (key, text) => kit.hmacSha256(key, text),
+    randomHex: (bytes) => kit.randomHex(bytes),
+  },
 })

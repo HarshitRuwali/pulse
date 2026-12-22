@@ -25,6 +25,8 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Pulse talks to Grafana and Proxmox on your own network.</string>
+	<key>PulseAppGroup</key>
+	<string>group.$(PULSE_BUNDLE_ID_PREFIX).pulse</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Pulse checks that it is you before it starts, reboots or stops a machine.</string>
 	<key>UIApplicationSceneManifest</key>

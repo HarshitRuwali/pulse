@@ -22,6 +22,8 @@ bun test test        # everything: logic, and the whole app mounted against fake
 bun run typecheck
 bun tools/fake-grafana.ts 3000    # try the app with invented data, token example-token
 bun tools/fake-proxmox.ts 8006    # prints its token
+bun tools/fake-helper.ts 8765     # prints its pairing line
+python3 -m unittest discover -s ../helper/tests
 ```
 
 ## Layout
@@ -29,10 +31,12 @@ bun tools/fake-proxmox.ts 8006    # prints its token
 | Folder | What |
 |---|---|
 | `src/core` | Grafana client, parsing, charts, units. No UI and no device access |
-| `src/extensions` | Things the app can act on. Proxmox VE is the first |
+| `src/extensions` | Things the app can act on: Proxmox VE, and services through [the helper](../helper/README.md) |
+| `src/demo` | Example data for "Look around", also behind the fake servers |
 | `src/state` | Settings, secrets, running actions, loading |
 | `src/screens`, `src/ui`, `src/theme` | Pages, components and the four themes |
 | `Modules/PulseKit` | Swift: Keychain, Face ID, haptics, text field, chart, touchable |
+| `ios/PulseWidgets` | Home and lock screen widgets. They only show what the app saved |
 | `ios/NitroUI/AlertWatch.swift` | Background alert check and notifications |
 
 ## Connect Proxmox

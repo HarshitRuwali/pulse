@@ -16,11 +16,11 @@ interface Props {
   layout?: { flex?: number; flexShrink?: number; marginTop?: number; marginBottom?: number; marginLeft?: LayoutLength; marginRight?: number }
 }
 
-/** Titles, section headers and the dock. Always lowercase. */
-export function Display({ children, tone = 'text', color, size = 22, align, lines = 1, layout }: Props) {
-  const { p } = useTheme()
+/** Titles, section headers and the dock. Always lowercase. `isFixed` is for the dock, where there is no room to grow. */
+export function Display({ children, tone = 'text', color, size = 22, align, lines = 1, layout, isFixed = false }: Props & { isFixed?: boolean }) {
+  const { p, textScale } = useTheme()
   return (
-    <Text font={departure} fontSize={size} color={color ?? p[tone]} numberOfLines={lines}
+    <Text font={departure} fontSize={isFixed ? size : size * Math.min(textScale, 1.35)} color={color ?? p[tone]} numberOfLines={lines}
       {...(align ? { textAlign: align } : {})} {...(layout ? { layout } : {})}>
       {children.toLowerCase()}
     </Text>
@@ -28,9 +28,9 @@ export function Display({ children, tone = 'text', color, size = 22, align, line
 }
 /** Names and sentences. */
 export function Body({ children, tone = 'text', color, size = 14, align, lines = 0, weight, layout }: Props) {
-  const { p } = useTheme()
+  const { p, textScale } = useTheme()
   return (
-    <Text fontSize={size} color={color ?? p[tone]} numberOfLines={lines} fontWeight={weight ?? 'regular'}
+    <Text fontSize={size * textScale} color={color ?? p[tone]} numberOfLines={lines} fontWeight={weight ?? 'regular'}
       {...(align ? { textAlign: align } : {})} {...(layout ? { layout } : {})}>
       {children}
     </Text>
@@ -38,9 +38,9 @@ export function Body({ children, tone = 'text', color, size = 14, align, lines =
 }
 /** Figures and status. */
 export function Figure({ children, tone = 'text', color, size = 12.5, align, lines = 1, layout }: Props) {
-  const { p } = useTheme()
+  const { p, textScale } = useTheme()
   return (
-    <Text font={geistMono} fontSize={size} color={color ?? p[tone]} numberOfLines={lines}
+    <Text font={geistMono} fontSize={size * textScale} color={color ?? p[tone]} numberOfLines={lines}
       {...(align ? { textAlign: align } : {})} {...(layout ? { layout } : {})}>
       {children}
     </Text>

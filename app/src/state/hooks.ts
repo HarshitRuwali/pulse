@@ -16,10 +16,12 @@ export interface Loaded<T> {
   /** Set when the last load failed. `data` is then the last good answer. */
   error?: Error
   loadedAt?: number
+  /** From an earlier launch, because the server has not answered yet. */
+  isSaved?: boolean
   isLoading: boolean
   reload: () => void
 }
-interface Entry { data: unknown; at: number }
+interface Entry { data: unknown; at: number; isSaved?: boolean }
 // Lets a tab show its last answer at once when it is opened again. It is keyed by
 // connection, so nothing from another server can come back.
 const cache = new Map<string, Entry>()
@@ -53,6 +55,8 @@ export function useForeground(): boolean {
 export function useLoad<T>(
   key: string | undefined,
   load: (api: GrafanaAPI, signal: AbortSignal) => Promise<T>,
+  /** Keep the last good answer on the phone and show it until a new one comes. */
+  options: { isKept?: boolean } = {},
 ): Loaded<T> {
   const connection = useAppState((s) => s.connectionID)
   const seconds = useAppState((s) => s.refreshSeconds)
@@ -63,7 +67,11 @@ export function useLoad<T>(
   if (cacheConnection !== connection) { cache.clear(); cacheConnection = connection }
 
   const full = key === undefined ? undefined : `${connection}:${key}`
-  const hit = full === undefined ? undefined : (cache.get(full) as { data: T; at: number } | undefined)
+  if (options.isKept && key !== undefined && full !== undefined && !cache.has(full)) {
+    const saved = store.readSnapshot(key)
+    if (saved) cache.set(full, { ...saved, isSaved: true })
+  }
+  const hit = full === undefined ? undefined : (cache.get(full) as { data: T; at: number; isSaved?: boolean } | undefined)
   const [state, setState] = useState<{ key?: string; error?: Error; isLoading: boolean }>({ isLoading: true })
   const [turn, setTurn] = useState(0)
   const latest = useRef(load)
@@ -78,7 +86,9 @@ export function useLoad<T>(
       try {
         const data = await latest.current(store.api, controller.signal)
         if (controller.signal.aborted) return
-        cache.set(full, { data, at: Date.now() })
+        const at = Date.now()
+        cache.set(full, { data, at })
+        if (options.isKept && key !== undefined) store.saveSnapshot(key, data, at)
         setState({ key: full, isLoading: false })
       } catch (error) {
         if (controller.signal.aborted || isAbort(error)) return
@@ -93,7 +103,7 @@ export function useLoad<T>(
   const reload = useCallback(() => { setTurn((n) => n + 1) }, [])
   const current = state.key === full
   return {
-    ...(hit ? { data: hit.data, loadedAt: hit.at } : {}),
+    ...(hit ? { data: hit.data, loadedAt: hit.at, isSaved: hit.isSaved === true } : {}),
     ...(current && state.error ? { error: state.error } : {}),
     isLoading: current ? state.isLoading : true,
     reload,

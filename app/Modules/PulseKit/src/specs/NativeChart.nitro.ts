@@ -22,6 +22,9 @@ export declare class NativeChart extends View {
   lines: ChartLine[]
   rules: ChartRule[]
   lineWidth: number
+  /** Holding and sliding a finger: x from 0 to 1, then undefined when it lifts. */
+  onScrub: ((x: number | undefined) => void) | undefined
+  cursorColor: number
   /** Read out by VoiceOver in place of the drawing. */
   label: string
 }
