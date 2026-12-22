@@ -385,11 +385,14 @@ extension GrafanaClient {
         for (index, target) in dictionaries(raw["targets"]).enumerated() {
             if (target["hide"] as? Bool) == true { continue }
             var expression: String = (target["expr"] as? String) ?? ""
+            var source: (uid: String?, type: String?) = datasource(target["datasource"] ?? raw["datasource"])
             if expression.isEmpty {
-                expression = (target["query"] as? String) ?? ""
+                // Prometheus and Loki targets use expr. A target with only query or
+                // rawSql belongs to another datasource, even when it names no type.
+                expression = (target["query"] as? String) ?? (target["rawSql"] as? String) ?? ""
+                source.type = source.type ?? "unknown"
             }
             if expression.isEmpty { continue }
-            let source: (uid: String?, type: String?) = datasource(target["datasource"] ?? raw["datasource"])
             targets.append(PanelTarget(
                 refId: (target["refId"] as? String) ?? "Q\(index)",
                 expr: expression,

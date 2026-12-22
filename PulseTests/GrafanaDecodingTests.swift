@@ -120,6 +120,23 @@ struct GrafanaDecodingTests {
     }
 }
 
+struct PanelParsingTests {
+    @Test func queryOnlyTargetIsNotTakenForPrometheus() throws {
+        let json = #"""
+        {"dashboard": {"uid": "example-dash", "title": "Example", "panels": [
+          {"id": 1, "type": "stat", "title": "Old", "datasource": "Other",
+           "fieldConfig": {"defaults": {"thresholds": {"mode": "absolute",
+             "steps": [{"color": "green", "value": null}, {"color": "red", "value": 5}]}}},
+           "targets": [{"refId": "A", "query": "SELECT 1"}, {"refId": "B", "expr": "up"}]}
+        ]}, "meta": {}}
+        """#
+        let panel = try #require(try GrafanaClient.parseDashboard(Data(json.utf8)).panels.first)
+        #expect(panel.targets.map(\.datasourceType) == ["unknown", nil])
+        #expect(panel.thresholdsArePercent == false)
+        #expect(panel.thresholds.map(\.value) == [nil, 5])
+    }
+}
+
 struct PanelThresholdTests {
     private func panel(min: Double?, max: Double?, percent: Bool) -> Panel {
         Panel(id: 1, title: "", kind: .stat, unit: nil, decimals: nil, min: min, max: max,
