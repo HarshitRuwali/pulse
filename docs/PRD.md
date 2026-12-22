@@ -1,14 +1,16 @@
 # Pulse: product requirements
 
-Working name. Status: v1 in progress.
+Working name. Status: v1 works in SwiftUI on `fix/review-findings`; the app is being rebuilt in
+NitroUI under `app/`, and the SwiftUI code goes once the new app matches it.
 
 ## Problem
 
-Grafana's web UI is hard to use on a phone. Panels are built for a wide screen, variable
-pickers and time ranges are fiddly with a thumb, and checking "is everything fine?" takes
-several pinches and reloads. The homelab already sends every metric, log and alert to one
-Grafana, so the data exists. What is missing is a phone-first way to read it, and later,
-to act on it.
+Grafana's web UI is hard to use on a phone, and seeing a problem there is only half the job:
+fixing it means opening another tool. Native Grafana viewers exist, and so do Proxmox apps. No
+app found so far (App Store search, 2026-12-22) puts the two together.
+
+**Pulse is a phone app for Grafana that can also act on what it shows.** See that a host is
+down, open it, reboot it.
 
 ## Who it is for
 
@@ -34,7 +36,7 @@ on it from an iPhone over a private network such as Tailscale.
 - Editing dashboards, or rendering every Grafana panel type. Unsupported panels link to
   Grafana.
 - Push notifications. Alerts already reach the phone through the existing chat relay.
-- Android, iPad layouts, widgets, App Store release.
+- iPad layouts and widgets.
 
 ## How it works
 
@@ -74,25 +76,57 @@ or a log.
 - Conventional Commits, enforced by the `commit-msg` hook.
 - One failing panel, chart or query never blanks a screen.
 
-## v2: controls (not started)
+## Published app
 
-Reboot, stop or start a VM or container, and restart a named service. Grafana cannot do
-this, so v2 adds a small control API on the private network:
+- One TypeScript codebase in NitroUI for iOS and Android, released on the App Store first.
+- Works with any Grafana and any Proxmox VE: nothing assumes one particular homelab.
+- Independent of Grafana Labs and Proxmox, and says so. The app name does not contain either
+  trademark. The trademark policies must be read before the store listing is written.
 
-- A fixed allow-list of actions, each one a Proxmox API call or a named systemd unit, with
-  no free-form commands.
-- Its own token, separate from the Grafana token, held in the Keychain behind Face ID.
-- A confirmation step in the app for every action, and an audit log of who did what when,
-  shipped to Loki so it shows up in the app.
-- Reachable only on the private network, never through a public tunnel.
-- The hypervisor itself is never rebootable from the phone.
+## Extensions
 
-v2 needs its own design review before any code.
+The core is the Grafana app. An extension adds a system that can be acted on. Each one is a
+folder in `app/src/extensions/<id>` that provides:
+
+- a manifest: id, name, the settings it needs, and which of them are secrets;
+- a way to match a Grafana host to one of its own resources, by name, with a manual override;
+- sections for the host screen, and actions with a risk level.
+
+Extensions are compiled into the app and switched on by the user. They cannot be downloaded at
+run time, because the App Store does not allow an app to fetch code that adds features. Others
+can add one with a pull request.
+
+### Proxmox VE, the first extension
+
+It calls the Proxmox API directly with an API token the user creates, so there is no server to
+run. Proxmox enforces what the token may do and records each task in its own log.
+
+| Action | Proxmox call | Risk |
+|---|---|---|
+| Start | `status/start` | normal |
+| Reboot | `status/reboot` | disruptive |
+| Shut down | `status/shutdown` | disruptive |
+| Force stop | `status/stop` | destructive: can lose unsaved data |
+
+- The token needs `VM.Audit` and `VM.PowerMgmt` only. It is kept in the Keychain and is separate
+  from the Grafana token.
+- Every action needs Face ID (or the device passcode) and a confirmation that names the guest.
+- Guests with a protected tag (`critical` by default, configurable) also need their name typed,
+  with a warning that the phone may lose its own connection.
+- The hypervisor itself is never rebooted from the app.
+- The app follows the task Proxmox returns and shows its real result, not just "sent".
+
+### Restarting a service
+
+Not part of the Proxmox extension. Proxmox can only do it by running arbitrary commands as root
+in the guest, which is far more than restarting a service needs, and it cannot do it at all for
+containers. It becomes its own extension with a small helper that restarts named units only.
 
 ## Milestones
 
-1. Core API client and decoding, with tests on recorded fixtures.
-2. Fleet, Host, Alerts screens.
-3. Dashboards with native panels and variables. Logs.
-4. Build on a Mac, run the tests on a simulator, install on the phone.
-5. v2 design review.
+1. NitroUI app: core client ported with its tests, Keychain and Face ID module.
+2. Screens at parity with SwiftUI: Fleet, Host, Alerts, Dashboards, Logs, Settings, dark mode.
+3. Extension interface and the Proxmox extension, tested against a fake Proxmox first.
+4. On the owner's iPhone. Then remove the SwiftUI app.
+5. Service restart extension.
+6. Android, store listing, release.

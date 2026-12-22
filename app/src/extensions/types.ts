@@ -1,0 +1,67 @@
+// What an extension provides. Extensions are compiled in and switched on by
+// the user; see docs/PRD.md, "Extensions".
+
+import type { Transport } from '../core/http'
+
+export interface ExtensionField {
+  key: string
+  label: string
+  placeholder?: string
+  help?: string
+  /** Kept in the Keychain, never in plain settings, never shown again. */
+  secret: boolean
+  required: boolean
+  defaultValue?: string
+}
+
+/** normal: one confirmation. disruptive: says what stops. destructive: may lose data. */
+export type Risk = 'normal' | 'disruptive' | 'destructive'
+
+/** Something an extension can act on, such as one Proxmox guest. */
+export interface Resource {
+  id: string
+  name: string
+  /** Short type for people, such as "VM 104" or "CT 101". */
+  detail: string
+  status: 'running' | 'stopped' | 'paused' | 'unknown'
+  tags: string[]
+  /** Actions also need the name typed. */
+  isProtected: boolean
+}
+
+export interface ResourceAction {
+  id: string
+  title: string
+  risk: Risk
+  /** One sentence for the confirmation: what will happen. */
+  consequence: string
+}
+
+export type TaskState =
+  | { state: 'running' }
+  | { state: 'succeeded' }
+  | { state: 'failed'; message: string }
+
+/** A started action. `poll` asks for its real result. */
+export interface TaskHandle {
+  id: string
+  poll(signal?: AbortSignal): Promise<TaskState>
+}
+
+export interface ExtensionSession {
+  /** Proves the settings; resolves to a line such as "Proxmox VE 9.3.1". */
+  check(signal?: AbortSignal): Promise<string>
+  resources(signal?: AbortSignal): Promise<Resource[]>
+  /** Only the actions that make sense for its status. */
+  actions(resource: Resource): ResourceAction[]
+  run(resource: Resource, actionId: string): Promise<TaskHandle>
+}
+
+export interface Extension {
+  id: string
+  name: string
+  summary: string
+  fields: ExtensionField[]
+  /** Throws an Error with a message for people when a value is wrong. */
+  open(values: Record<string, string>, transport: Transport): ExtensionSession
+}
