@@ -292,6 +292,10 @@ struct GrafanaClient: GrafanaAPI {
                let message = object["error"] as? String {
                 throw GrafanaError.query(message)
             }
+            // Grafana's own 404 is JSON with a message; one from Prometheus or Loki is not.
+            if code == 404, let object = try? GrafanaClient.jsonObject(Data(body.utf8)), object["message"] is String {
+                throw GrafanaError.datasourceMissing
+            }
             throw GrafanaError.http(code, body)
         }
     }

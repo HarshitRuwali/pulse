@@ -132,6 +132,24 @@ struct GrafanaNetworkTests {
         }
     }
 
+    @Test func missingDatasourceIsNamedAsSuch() async throws {
+        let host = "gone.example.com"
+        StubRegistry.shared.register(host) { _ in (404, "{\"message\":\"Data source not found\"}") }
+        let client = try stubClient(host)
+        await #expect(throws: GrafanaError.datasourceMissing) {
+            try await client.promInstant("up", at: nil)
+        }
+    }
+
+    @Test func plainNotFoundStaysAnHTTPError() async throws {
+        let host = "plain404.example.com"
+        StubRegistry.shared.register(host) { _ in (404, "404 page not found") }
+        let client = try stubClient(host)
+        await #expect(throws: GrafanaError.http(404, "404 page not found")) {
+            try await client.promInstant("up", at: nil)
+        }
+    }
+
     @Test func datasourcesFallBackToFrontendSettings() async throws {
         let host = "viewer.example.com"
         StubRegistry.shared.register(host) { request in

@@ -179,6 +179,7 @@ enum GrafanaError: Error, LocalizedError, Equatable {
     case decoding(String)
     case query(String)             // Prometheus/Loki returned status "error"
     case transport(String)
+    case datasourceMissing         // the saved datasource UID is gone from Grafana
 
     var errorDescription: String? {
         switch self {
@@ -191,6 +192,8 @@ enum GrafanaError: Error, LocalizedError, Equatable {
         case let .decoding(what): return "Could not read Grafana's answer: \(what)"
         case let .query(msg): return "Query failed: \(msg)"
         case let .transport(msg): return msg
+        case .datasourceMissing:
+            return "The datasource in use is no longer in Grafana. Choose another in Settings."
         }
     }
 }
