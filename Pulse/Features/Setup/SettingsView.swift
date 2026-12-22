@@ -69,19 +69,44 @@ struct SettingsView: View {
     @ViewBuilder
     private var datasourceSection: some View {
         if !datasources.isEmpty {
-            Section("Datasources") {
+            Section {
                 ForEach(datasources) { source in
-                    LabeledContent {
-                        if isInUse(source) {
-                            Label("In use", systemImage: "checkmark")
-                        }
+                    Button {
+                        model.useDatasource(source)
                     } label: {
-                        Text(source.name)
-                        Text(source.type)
+                        LabeledContent {
+                            if isInUse(source) {
+                                Label("In use", systemImage: "checkmark")
+                            }
+                        } label: {
+                            Text(source.name)
+                            Text(source.type)
+                        }
+                    }
+                    .tint(.primary)
+                }
+            } header: {
+                Text("Datasources")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Tap a Prometheus or Loki datasource to use it.")
+                    ForEach(missingKinds, id: \.self) { kind in
+                        Text("The \(kind) datasource in use is no longer in Grafana. Choose another.")
+                            .foregroundStyle(.red)
                     }
                 }
             }
         }
+    }
+
+    /// Kinds whose saved UID is not among the datasources Grafana lists now.
+    private var missingKinds: [String] {
+        guard let settings = model.settings else { return [] }
+        var result: [String] = []
+        let uids: Set<String> = Set(datasources.map(\.uid))
+        if let uid = settings.prometheusUID, !uids.contains(uid) { result.append("Prometheus") }
+        if let uid = settings.lokiUID, !uids.contains(uid) { result.append("Loki") }
+        return result
     }
 
     private var refreshSection: some View {

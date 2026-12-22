@@ -117,16 +117,17 @@ import Observation
         let version: String = try await probe.checkConnection()
         try checkCurrent(myAttempt)
 
-        if candidate.prometheusUID == nil || candidate.lokiUID == nil {
+        // Always rediscover: a saved UID is kept only while Grafana still lists
+        // it, so a recreated datasource does not leave the app on a dead UID.
+        do {
             let found: [DatasourceRef] = try await probe.discoverDatasources()
-            if candidate.prometheusUID == nil {
-                candidate.prometheusUID = found.first(where: { $0.type == "prometheus" })?.uid
-            }
-            if candidate.lokiUID == nil {
-                candidate.lokiUID = found.first(where: { $0.type == "loki" })?.uid
-            }
             try checkCurrent(myAttempt)
+            candidate.prometheusUID = AppModel.pick(candidate.prometheusUID, type: "prometheus", from: found)
+            candidate.lokiUID = AppModel.pick(candidate.lokiUID, type: "loki", from: found)
+        } catch is GrafanaError where candidate.prometheusUID != nil {
+            // Discovery failed but there is a saved choice: keep it.
         }
+        try checkCurrent(myAttempt)
 
         if !isPreview {
             try TokenStore.save(newToken)
@@ -136,6 +137,26 @@ import Observation
         // Set explicitly: a new token with unchanged settings must still take effect.
         self.api = GrafanaClient(settings: candidate, token: newToken)
         return version
+    }
+
+    /// Uses this datasource for its kind (Prometheus or Loki) from now on.
+    func useDatasource(_ source: DatasourceRef) {
+        guard var current = settings else { return }
+        switch source.type {
+        case "prometheus": current.prometheusUID = source.uid
+        case "loki": current.lokiUID = source.uid
+        default: return
+        }
+        settings = current
+    }
+
+    /// The saved UID when Grafana still lists it, else the first of that type.
+    static func pick(_ saved: String?, type: String, from found: [DatasourceRef]) -> String? {
+        let ofType: [DatasourceRef] = found.filter { $0.type == type }
+        if let saved, ofType.contains(where: { $0.uid == saved }) {
+            return saved
+        }
+        return ofType.first?.uid
     }
 
     /// Clears the token and settings.
