@@ -1,0 +1,38 @@
+{
+  "meta": {"folderTitle": "Example folder"},
+  "dashboard": {
+    "uid": "example-dash",
+    "title": "Example dashboard",
+    "tags": ["example"],
+    "panels": [
+      {"id": 10, "type": "row", "title": "Collapsed", "collapsed": true, "gridPos": {"x": 0, "y": 20},
+       "panels": [
+         {"id": 12, "type": "gauge", "title": "Second child", "gridPos": {"x": 12, "y": 21}},
+         {"id": 11, "type": "table", "title": "First child", "gridPos": {"x": 0, "y": 21},
+          "datasource": "Metrics", "targets": [{"refId": "A", "expr": "up"}]}
+       ]},
+      {"id": 1, "type": "timeseries", "title": "CPU", "gridPos": {"x": 0, "y": 0},
+       "datasource": {"type": "prometheus", "uid": "example-prom"},
+       "fieldConfig": {"defaults": {"unit": "percent", "decimals": 1, "min": 0, "max": 100,
+         "thresholds": {"steps": [{"color": "green", "value": null}, {"color": "red", "value": 90}]}}},
+       "targets": [
+         {"refId": "A", "expr": "example_metric{host=\"$host\"}", "legendFormat": "{{host}}"},
+         {"refId": "B", "expr": "hidden_metric", "hide": true}
+       ]},
+      {"type": "flux-capacitor", "title": 42, "gridPos": "nonsense", "targets": "nonsense", "fieldConfig": []},
+      "not a panel",
+      {"id": 2, "type": "text", "title": "Note", "gridPos": {"x": 12, "y": 0}, "options": {"content": "# Hello"}},
+      {"id": 3, "type": "logs", "title": "Logs", "gridPos": {"x": 0, "y": 8},
+       "datasource": {"type": "loki", "uid": "${DS_LOKI}"}, "targets": [{"refId": "A", "expr": "{host=\"$host\"}"}]}
+    ],
+    "templating": {"list": [
+      {"type": "datasource", "name": "datasource", "query": "prometheus"},
+      {"type": "query", "name": "host", "label": "Host", "includeAll": true, "multi": true,
+       "query": {"query": "label_values(node_uname_info, host)", "refId": "A"},
+       "current": {"text": ["All"], "value": ["$__all"]}},
+      {"type": "custom", "name": "mode", "query": "idle, busy : system", "current": {"value": "idle"}},
+      {"type": "constant", "name": "job", "query": "node"},
+      {"type": "interval", "name": "window", "query": "1m,5m", "options": [{"text": "1m", "value": "1m"}, {"text": "5m", "value": "5m"}]}
+    ]}
+  }
+}
