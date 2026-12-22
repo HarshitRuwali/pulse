@@ -26,6 +26,8 @@ function guests(): Guest[] {
     { vmid: 103, type: 'qemu', name: 'host-stuck', status: 'running', tags: '', shutdownFails: true },
     { vmid: 104, type: 'qemu', name: 'host-core', status: 'running', tags: 'critical;net' },
     { vmid: 105, type: 'qemu', name: 'host-paused', status: 'paused', tags: '' },
+    // No Grafana host has this name.
+    { vmid: 300, type: 'qemu', name: 'work-vm', status: 'running', tags: 'work' },
     { vmid: 900, type: 'qemu', name: 'base-image', status: 'stopped', tags: '', template: 1 },
   ]
 }
@@ -43,6 +45,8 @@ export function startFakeProxmox(port = 8006, taskMs = 2000) {
   const tasks = new Map<string, Task>()
   const log: { time: number; method: string; path: string; status: number }[] = []
   let serial = 0
+  /** Like a token that may only control VM 100. */
+  let viewOnly = false
 
   const settle = () => {
     for (const task of tasks.values()) {
@@ -63,7 +67,14 @@ export function startFakeProxmox(port = 8006, taskMs = 2000) {
       return data(all.map((g) => ({
         id: `${g.type}/${g.vmid}`, node: NODE, type: g.type, vmid: g.vmid, name: g.name,
         status: g.status, tags: g.tags, template: g.template ?? 0,
+        ...(g.status === 'stopped' ? {} : { cpu: 0.07 * (g.vmid % 5 + 1), maxcpu: 4, mem: 2.5e9, maxmem: 4e9, uptime: 86_400 * (g.vmid % 9 + 1) }),
       })))
+    }
+
+    if (method === 'GET' && path === '/access/permissions') {
+      return data(viewOnly
+        ? { '/vms': { 'VM.Audit': 1 }, '/vms/100': { 'VM.Audit': 1, 'VM.PowerMgmt': 1 } }
+        : { '/vms': { 'VM.Audit': 1, 'VM.PowerMgmt': 1 } })
     }
 
     const taskPath = /^\/nodes\/node-a\/tasks\/([^/]+)\/status$/.exec(path)
@@ -113,7 +124,7 @@ export function startFakeProxmox(port = 8006, taskMs = 2000) {
       return response
     },
   })
-  return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true), log, setTaskMs: (ms: number) => { taskMs = ms } }
+  return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true), log, setTaskMs: (ms: number) => { taskMs = ms }, setViewOnly: (on: boolean) => { viewOnly = on } }
 }
 
 if (import.meta.main) {

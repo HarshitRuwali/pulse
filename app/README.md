@@ -37,19 +37,36 @@ bun tools/fake-proxmox.ts 8006    # prints its token
 
 ## Connect Proxmox
 
-Pulse needs an API token that may see guests and change their power state, and nothing else. As
-root on a Proxmox node:
+Pulse needs an API token that may see guests and change their power state, and nothing else. Run
+these as root on a Proxmox node. Going in steps means nothing can be stopped until you have seen
+that the app reads your machines correctly.
+
+**1. Look only.** Every machine shows "view only" in the app.
 
 ```bash
+pveum role add PulseViewer --privs "VM.Audit"
 pveum role add PulseOperator --privs "VM.Audit VM.PowerMgmt"
 pveum user add pulse@pve --comment "Pulse phone app"
-pveum user token add pulse@pve phone --privsep 1
+pveum user token add pulse@pve phone --privsep 1     # prints the secret once
+pveum acl modify /vms --users pulse@pve --roles PulseViewer
+pveum acl modify /vms --tokens 'pulse@pve!phone' --roles PulseViewer
+```
+
+In the app: Settings, Proxmox VE, with the token ID `pulse@pve!phone`.
+
+**2. One machine.** The buttons appear on that machine only.
+
+```bash
+pveum acl modify /vms/<vmid> --users pulse@pve --roles PulseOperator
+pveum acl modify /vms/<vmid> --tokens 'pulse@pve!phone' --roles PulseOperator
+```
+
+**3. All of them.** First give the tag `critical` to machines your phone's own connection depends
+on (router, DNS, VPN, reverse proxy): the app then asks for their name before an action.
+
+```bash
 pveum acl modify /vms --users pulse@pve --roles PulseOperator
 pveum acl modify /vms --tokens 'pulse@pve!phone' --roles PulseOperator
 ```
 
-The third command prints the secret once. In the app: Settings, Proxmox VE, with the token ID
-`pulse@pve!phone`. To limit it to some guests, give the role on `/vms/<vmid>` instead of `/vms`.
 To revoke it: `pveum user token remove pulse@pve phone`.
-
-Guests tagged `critical` in Proxmox also need their name typed before an action.

@@ -4,6 +4,7 @@ import { needsAttention } from '../core/alerts'
 import { fleetHeadline, fleetHistory, fleetOrder, type FleetHistory, type HostHistory } from '../core/fleet'
 import type { HostSummary } from '../core/types'
 import { format } from '../core/units'
+import { extensions } from '../extensions/registry'
 import { kit, store } from '../state/device'
 import { useAppState, useLoad } from '../state/hooks'
 import { loadColor } from '../theme/themes'
@@ -13,6 +14,7 @@ import { Press, TextButton } from '../ui/press'
 import { Body, Display, Figure } from '../ui/text'
 import { useTheme } from '../ui/theme'
 import { explain } from './errors'
+import { ExtensionRow } from './Resources'
 import { useNav } from './routes'
 
 type Layout = 'graphs' | 'list'
@@ -21,6 +23,7 @@ export function Fleet() {
   const nav = useNav()
   const { p } = useTheme()
   const settings = useAppState((s) => s.settings)
+  const enabled = useAppState((s) => s.extensions)
   const [layout, setLayout] = useState<Layout>('graphs')
   const [search, setSearch] = useState('')
   const [forgotten, setForgotten] = useState(0)
@@ -44,6 +47,7 @@ export function Fleet() {
         : all.length === 0
           ? <Empty title="no machines" message="Grafana returned no hosts. The host label in Settings may be wrong." />
           : <Summary hosts={all} alerts={attention} history={history.data} />}
+      {extensions.filter((e) => enabled[e.id]).map((e) => <ExtensionRow key={e.id} id={e.id} />)}
       {all && all.length > 6 ? <Field label="Search machines" placeholder="Search machines" returnKey="search" onChange={setSearch} /> : undefined}
       {all && all.length > 0 && shown.length === 0 ? <Empty title="no match" message={`No machine is called “${search.trim()}”.`} /> : undefined}
       {layout === 'graphs'

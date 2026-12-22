@@ -10,6 +10,8 @@ export type Routes = {
   Logs: { query: string; title: string }
   Settings: undefined
   Extension: { id: string }
+  Resources: { extensionId: string }
+  Resource: { extensionId: string; id: string; name: string }
   Link: { extensionId: string; host: string }
   Action: { extensionId: string; session: ExtensionSession; resource: Resource; action: ResourceAction }
 }

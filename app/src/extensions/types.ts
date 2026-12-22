@@ -27,6 +27,10 @@ export interface Resource {
   tags: string[]
   /** Actions also need the name typed. */
   isProtected: boolean
+  /** The token may look at it but not change it. */
+  isViewOnly: boolean
+  /** Only while it runs, and only when the other system reports it. */
+  usage?: { cpuPercent: number; memoryPercent: number; uptimeSeconds: number; cores: number }
 }
 
 export interface ResourceAction {
@@ -52,7 +56,7 @@ export interface ExtensionSession {
   /** Proves the settings; resolves to a line such as "Proxmox VE 9.3.1". */
   check(signal?: AbortSignal): Promise<string>
   resources(signal?: AbortSignal): Promise<Resource[]>
-  /** Only the actions that make sense for its status. */
+  /** Only the actions that make sense for its status and that the token may do. */
   actions(resource: Resource): ResourceAction[]
   run(resource: Resource, actionId: string): Promise<TaskHandle>
 }

@@ -29,24 +29,57 @@ export function useResources(id: string) {
   })
 }
 
-/** The part of a host's page where an extension can act on it. */
-export function HostControls({ extension, host }: { extension: Extension; host: string }) {
+export function useStatusColor() {
+  const { p } = useTheme()
+  return (resource: Resource) => ({ running: p.green, stopped: p.red, paused: p.yellow, unknown: p.faint })[resource.status]
+}
+
+/** A machine's status, its running action, and what can be done to it. The only way to an action page. */
+export function ResourceRows({ extensionId, session, resource, isFresh, onFinished }: {
+  extensionId: string; session: ExtensionSession; resource: Resource
+  /** False when the last reading failed: acting on an old one could stop what was just started. */
+  isFresh: boolean
+  onFinished: () => void
+}) {
   const nav = useNav()
   const { p } = useTheme()
-  const links = useAppState((s) => s.extensions[extension.id]?.links)
-  const resources = useResources(extension.id)
-  const address = useAppState((s) => s.extensions[extension.id]?.values['baseURL'])
-  const resource = resources.data && links ? matchResource(host, resources.data.list, links) : undefined
-  const session = resources.data?.session
-  const activity = useActivity(activityKey(extension.id, address, resource?.id ?? ''))
+  const color = useStatusColor()
+  const address = useAppState((s) => s.extensions[extensionId]?.values['baseURL'])
+  const activity = useActivity(activityKey(extensionId, address, resource.id))
   const isBusy = activity !== undefined && activity.stage !== 'done'
   const outcome = activity?.outcome?.kind
   // Its status is only right again once the action has ended.
-  useEffect(() => { if (outcome) resources.reload() }, [outcome])
-  const color = resource ? { running: p.green, stopped: p.red, paused: p.yellow, unknown: p.faint }[resource.status] : p.faint
-  const actions = resource && session ? session.actions(resource) : []
-  // Acting on an old reading could stop something that was just started.
-  const isFresh = !resources.error
+  useEffect(() => { if (outcome) onFinished() }, [outcome])
+  const note = resource.isViewOnly ? 'View only: this token may not change it' : resource.isProtected ? 'Protected: actions need its name typed' : undefined
+  return (
+    <View>
+      <Row title={resource.name} dot={color(resource)} value={resource.status} {...(note ? { subtitle: note } : {})} />
+      {activity ? (
+        <View>
+          <Divider />
+          <Row title={activity.title} value={isBusy ? 'in progress' : { succeeded: 'done', failed: 'failed', unknown: 'not sure' }[outcome ?? 'unknown']}
+            valueColor={isBusy ? p.yellow : outcome === 'succeeded' ? p.green : p.red}
+            {...(activity.outcome && activity.outcome.kind !== 'succeeded' ? { subtitle: activity.outcome.message } : {})} />
+        </View>
+      ) : undefined}
+      {isFresh && !isBusy ? session.actions(resource).map((action) => (
+        <View key={action.id}>
+          <Divider />
+          <Row title={action.title} valueColor={p.faint}
+            {...(action.risk === 'normal' ? {} : { value: action.risk === 'destructive' ? 'can lose data' : 'interrupts it' })}
+            onPress={() => { nav.push('Action', { extensionId, session, resource, action }) }} />
+        </View>
+      )) : undefined}
+    </View>
+  )
+}
+
+/** The part of a host's page where an extension can act on it. */
+export function HostControls({ extension, host }: { extension: Extension; host: string }) {
+  const nav = useNav()
+  const links = useAppState((s) => s.extensions[extension.id]?.links)
+  const resources = useResources(extension.id)
+  const resource = resources.data && links ? matchResource(host, resources.data.list, links) : undefined
   return (
     <Section title={extension.name} {...(resource ? { detail: resource.detail } : {})}>
       {resources.error ? <Notice message={resources.error.message} onRetry={resources.reload} /> : undefined}
@@ -54,27 +87,11 @@ export function HostControls({ extension, host }: { extension: Extension; host: 
       {resources.data ? (
         <Card padding={0}>
           {resource ? (
-            <Row title={resource.name} dot={color} value={resource.status}
-              {...(resource.isProtected ? { subtitle: 'Protected: actions need its name typed' } : {})} />
+            <ResourceRows extensionId={extension.id} session={resources.data.session} resource={resource}
+              isFresh={!resources.error} onFinished={resources.reload} />
           ) : (
             <Row title={links?.[host] === '' ? 'Not linked' : 'No match'} subtitle={`No single ${extension.name} machine is called ${host}. Choose one yourself.`} />
           )}
-          {activity ? (
-            <View>
-              <Divider />
-              <Row title={activity.title} value={isBusy ? 'in progress' : { succeeded: 'done', failed: 'failed', unknown: 'not sure' }[outcome ?? 'unknown']}
-                valueColor={isBusy ? p.yellow : outcome === 'succeeded' ? p.green : p.red}
-                {...(activity.outcome && activity.outcome.kind !== 'succeeded' ? { subtitle: activity.outcome.message } : {})} />
-            </View>
-          ) : undefined}
-          {isFresh && !isBusy ? actions.map((action) => (
-            <View key={action.id}>
-              <Divider />
-              <Row title={action.title} valueColor={p.faint}
-                {...(action.risk === 'normal' ? {} : { value: action.risk === 'destructive' ? 'can lose data' : 'interrupts it' })}
-                onPress={() => { if (resource && session) nav.push('Action', { extensionId: extension.id, session, resource, action }) }} />
-            </View>
-          )) : undefined}
           <Divider />
           <Row title={resource ? 'Wrong machine?' : 'Choose machine'} onPress={() => { nav.push('Link', { extensionId: extension.id, host }) }} />
         </Card>

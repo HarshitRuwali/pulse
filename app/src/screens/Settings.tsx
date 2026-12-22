@@ -259,6 +259,7 @@ export function ExtensionPage({ route }: { route: { params: { id: string } } }) 
       })}
       <Button title={config ? 'Save' : 'Connect'} isPrimary isBusy={isBusy} onPress={() => { void save() }} />
       {message ? (message.isError ? <Notice tone="red" message={message.text} /> : <Body tone="green" align="center">{message.text}</Body>) : undefined}
+      {config ? <Button title="Show its machines" onPress={() => { nav.push('Resources', { extensionId: extension.id }) }} /> : undefined}
       {config ? (
         <View layout={{ alignItems: 'center' }}>
           <TextButton title="Turn off and remove its token" tone="red" onPress={() => { store.removeExtension(extension.id); nav.goBack() }} />

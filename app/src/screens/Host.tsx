@@ -7,12 +7,12 @@ import { format } from '../core/units'
 import { extensions } from '../extensions/registry'
 import { store } from '../state/device'
 import { useAppState, useLoad } from '../state/hooks'
-import { loadColor } from '../theme/themes'
 import { Plot } from '../ui/charts'
 import { Button } from '../ui/press'
-import { Card, Dot, Loading, Meter, Notice, Page, Section, Segmented } from '../ui/parts'
+import { Card, Dot, Loading, Notice, Page, Section, Segmented } from '../ui/parts'
 import { Body, Display, Figure } from '../ui/text'
 import { useTheme } from '../ui/theme'
+import { VitalsCard } from '../ui/vitals'
 import { AlertRows } from './Alerts'
 import { HostControls } from './Controls'
 import { explain } from './errors'
@@ -81,25 +81,7 @@ function Vitals({ host }: { host: HostSummary | undefined }) {
     ['up', host.uptimeSeconds === undefined ? '-' : format(host.uptimeSeconds, 'dtdurations', 0)],
   ]
   return (
-    <Card gap={14}>
-      {meters.map(([title, value]) => (
-        <View key={title} layout={{ gap: 6 }}>
-          <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Body size={13} tone="dim" layout={{ flex: 1 }}>{title}</Body>
-            <Figure size={13} color={loadColor(value, p)}>{value === undefined ? '-' : format(value, 'percent', 0)}</Figure>
-          </View>
-          <Meter percent={value} color={loadColor(value, p)} />
-        </View>
-      ))}
-      <View layout={{ flexDirection: 'row' }}>
-        {facts.map(([title, value]) => (
-          <View key={title} layout={{ flex: 1, gap: 2 }}>
-            <Figure size={15}>{value}</Figure>
-            <Body size={12} tone="faint">{title}</Body>
-          </View>
-        ))}
-      </View>
-    </Card>
+    <VitalsCard meters={meters} facts={facts} />
   )
 }
 

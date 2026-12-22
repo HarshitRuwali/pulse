@@ -80,7 +80,7 @@ test('proxmox connects from settings', async () => {
   await press('Proxmox VE'); await until('Protected tags')
   await type('Address', `http://localhost:${new URL(proxmox.url).port}`)
   await type('Token ID', FAKE_TOKEN_ID); await type('Token secret', FAKE_TOKEN_SECRET)
-  await press('Connect'); await until('6 machines')
+  await press('Connect'); await until('7 machines')
   await press('Back'); await press('Back'); await press('fleet'); await until('host-a')
 })
 test('nothing is sent when Face ID is cancelled', async () => {
@@ -137,6 +137,22 @@ test('a notification opens Alerts from any page', async () => {
   await press('host-a'); phone.openedFromNotification = true
   await act(async () => { phone.onOpened?.() }); await settle(); await until('MemoryAlmostFull')
   expect(button('alerts').props['isSelected']).toBe(true); await press('fleet'); await until('host-a')
+})
+test('a machine Grafana does not know can be found and controlled', async () => {
+  await until('running ·'); await press('Proxmox VE'); await until('work-vm'); await type('Search machines', 'work'); await settle()
+  expect(() => button('host-a')).toThrow(); await press('work-vm'); await until('Grafana has no metrics')
+  expect(texts()).toContain('62%'); await press('Shut down'); await press('hold to shut down'); await until('done.', 8000)
+  expect(sent('/300/status/shutdown')).toBe(1); await press('Back'); await until('stopped'); button('Start'); await press('Back'); await press('Back')
+})
+test('its page leads to the Grafana host with the same name', async () => {
+  await press('Proxmox VE'); await press('host-a'); await until('Open host-a'); await press('Open host-a'); await until('root disk')
+  await press('Back'); await press('Back'); await press('Back')
+})
+test('a token that may only look gets no buttons, except where it may act', async () => {
+  proxmox.setViewOnly(true); await press('Proxmox VE'); await press('host-b'); await until('View only')
+  for (const action of ['Reboot', 'Shut down', 'Force stop']) expect(() => button(action)).toThrow()
+  await press('Back'); await press('host-a'); await until('Reboot'); button('Reboot')
+  proxmox.setViewOnly(false); await press('Back'); await press('Back')
 })
 test('a failed task says so', async () => {
   await act_('host-stuck', 'Shut down'); await press('hold to shut down'); await until('it failed.', 8000)

@@ -62,6 +62,19 @@ function toTags(value: unknown): string[] {
   return typeof value === 'string' ? value.split(/[;,\s]+/).filter((t) => t !== '') : []
 }
 
+function usageOf(entry: Record<string, unknown>): Pick<Resource, 'usage'> {
+  const { status, cpu, maxcpu, mem, maxmem, uptime } = entry
+  if (status !== 'running' || typeof cpu !== 'number' || typeof mem !== 'number' || typeof maxmem !== 'number' || maxmem <= 0) return {}
+  return {
+    usage: {
+      cpuPercent: Math.min(Math.max(cpu * 100, 0), 100),
+      memoryPercent: Math.min(Math.max((mem / maxmem) * 100, 0), 100),
+      uptimeSeconds: typeof uptime === 'number' ? uptime : 0,
+      cores: typeof maxcpu === 'number' ? maxcpu : 0,
+    },
+  }
+}
+
 function detailOf(type: GuestType, vmid: number): string {
   return `${type === 'qemu' ? 'VM' : 'CT'} ${vmid}`
 }
@@ -168,8 +181,30 @@ function open(values: Record<string, string>, transport: Transport): ExtensionSe
     return json['data']
   }
 
+  /**
+   * Whether the token may change a guest's power state. Only a hint for the
+   * buttons: Proxmox decides. So when this cannot be told, the answer is yes.
+   */
+  async function powerCheck(signal?: AbortSignal): Promise<(vmid: number) => boolean> {
+    let map: Record<string, unknown> | undefined
+    try {
+      map = record(await call('GET', '/access/permissions', signal))
+    } catch (error) {
+      if (isAbort(error)) throw error
+    }
+    if (!map || Object.keys(map).length === 0) return () => true
+    const paths = map
+    // The longest path wins. The value says whether a permission reaches the paths below.
+    return (vmid) => {
+      const own = record(paths[`/vms/${vmid}`])
+      if (own) return 'VM.PowerMgmt' in own
+      const above = record(paths['/vms']) ?? record(paths['/'])
+      return Boolean(above?.['VM.PowerMgmt'])
+    }
+  }
+
   async function list(signal?: AbortSignal): Promise<Resource[]> {
-    const data = await call('GET', '/cluster/resources?type=vm', signal)
+    const [data, mayControl] = await Promise.all([call('GET', '/cluster/resources?type=vm', signal), powerCheck(signal)])
     if (!Array.isArray(data)) throw new Error('Proxmox sent an answer that could not be read.')
     const found: Resource[] = []
     for (const item of data) {
@@ -186,6 +221,8 @@ function open(values: Record<string, string>, transport: Transport): ExtensionSe
         status: toStatus(entry['status']),
         tags,
         isProtected: isProtected(tags),
+        isViewOnly: !mayControl(vmid),
+        ...usageOf(entry),
       })
     }
     return found
@@ -223,6 +260,7 @@ function open(values: Record<string, string>, transport: Transport): ExtensionSe
 
     actions(resource) {
       const { type } = parseID(resource.id)
+      if (resource.isViewOnly) return []
       return allowed(resource.status, type).flatMap((id) => {
         const action = ACTIONS[id]
         if (!action) return []

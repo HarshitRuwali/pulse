@@ -10,6 +10,7 @@ import { ActionPage, LinkPage } from './screens/Controls'
 import { Fleet } from './screens/Fleet'
 import { Host } from './screens/Host'
 import { Logs, LogsPage } from './screens/Logs'
+import { ResourcePage, ResourcesPage } from './screens/Resources'
 import { useNav, type Routes } from './screens/routes'
 import { ExtensionPage, Settings, Setup } from './screens/Settings'
 import { kit, store } from './state/device'
@@ -135,6 +136,8 @@ export function App() {
           <Stack.Screen name="Logs" component={LogsPage} />
           <Stack.Screen name="Settings" component={Settings} />
           <Stack.Screen name="Extension" component={ExtensionPage} />
+          <Stack.Screen name="Resources" component={ResourcesPage} />
+          <Stack.Screen name="Resource" component={ResourcePage} />
           <Stack.Screen name="Link" component={LinkPage} />
           <Stack.Screen name="Action" component={ActionPage} />
         </Stack.Navigator>
