@@ -131,7 +131,15 @@ private struct HostChart: Identifiable, Hashable, Sendable {
         let memory: String = "100 * (1 - (node_memory_MemAvailable_bytes{\(sel)} / node_memory_MemTotal_bytes{\(sel)}))"
         let diskSelector: String = "mountpoint=\"/\",fstype!~\"tmpfs|overlay\",\(sel)"
         let disk: String = "100 * (1 - (node_filesystem_avail_bytes{\(diskSelector)} / node_filesystem_size_bytes{\(diskSelector)}))"
-        let devices: String = "device!~\"lo|veth.*|docker.*|br-.*\",\(sel)"
+        // Count physical links only. Bridges, taps and firewall links repeat the
+        // traffic of the NIC or VM behind them; bonds and VLANs (name.vlan)
+        // repeat their member links; tunnels repeat traffic sent over the NIC.
+        let virtual: [String] = [
+            "lo", "veth.*", "docker.*", "br-.*", "vmbr.*", "tap.*", "fwbr.*", "fwpr.*", "fwln.*",
+            "virbr.*", "vnet.*", "cali.*", "flannel.*", "cni.*", "bond.*", "vlan.*", ".+[.].+",
+            "tailscale.*", "wg.*",
+        ]
+        let devices: String = "device!~\"\(virtual.joined(separator: "|"))\",\(sel)"
         let receive: String = "sum(rate(node_network_receive_bytes_total{\(devices)}[5m]))"
         let transmit: String = "sum(rate(node_network_transmit_bytes_total{\(devices)}[5m]))"
 
