@@ -139,7 +139,8 @@ private struct HostChart: Identifiable, Hashable, Sendable {
         let virtual: [String] = [
             "lo", "veth.*", "docker.*", "br-.*", "vmbr.*", "tap.*", "fwbr.*", "fwpr.*", "fwln.*",
             "virbr.*", "vnet.*", "cali.*", "flannel.*", "cni.*", "bond.*", "vlan.*", ".+[.].+",
-            "tailscale.*", "wg.*",
+            "tailscale.*", "wg.*", "br[0-9]+", "lxcbr.*", "lxdbr.*", "incusbr.*", "ovs-.*",
+            "kube-ipvs.*", "cilium.*", "zt.*", "tun.*", "ifb.*", "dummy.*",
         ]
         let devices: String = "device!~\"\(virtual.joined(separator: "|"))\",\(sel)"
         let receive: String = "sum(rate(node_network_receive_bytes_total{\(devices)}[\(window)]))"
