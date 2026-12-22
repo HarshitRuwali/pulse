@@ -19,7 +19,7 @@ struct FleetView: View {
                 }
                 .searchable(text: $search, prompt: "Search hosts")
                 .refreshable { await load() }
-                .task(id: model.settings) { await refreshLoop() }
+                .task { await refreshLoop() }
         }
     }
 

@@ -12,7 +12,14 @@ import Observation
         }
     }
 
-    var api: any GrafanaAPI
+    /// Replaced on every connect, settings change and sign out.
+    private(set) var api: any GrafanaAPI {
+        didSet { connectionID &+= 1 }
+    }
+
+    /// Changes whenever `api` does. Screens key on it so nothing from the
+    /// previous server (lists, open hosts or dashboards, running loads) survives.
+    private(set) var connectionID: Int = 0
 
     var isConfigured: Bool { settings != nil }
 

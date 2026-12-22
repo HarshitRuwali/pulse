@@ -26,17 +26,22 @@ struct RootView: View {
 
     private var tabs: some View {
         TabView {
+            // Keyed on the connection: switching servers starts each data tab
+            // afresh, with its navigation stack popped and old loads cancelled.
             FleetView()
+                .id(model.connectionID)
                 .tabItem { Label("Fleet", systemImage: "server.rack") }
             AlertsView()
+                .id(model.connectionID)
                 .tabItem { Label("Alerts", systemImage: "bell.badge") }
                 .badge(firingCount)
             DashboardListView()
+                .id(model.connectionID)
                 .tabItem { Label("Dashboards", systemImage: "square.grid.2x2") }
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
-        .task(id: model.settings) {
+        .task(id: model.connectionID) {
             await watchAlerts()
         }
     }

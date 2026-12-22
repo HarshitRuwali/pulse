@@ -39,15 +39,21 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
-            .task(id: LoadKey(settings: model.settings, reload: reloadToken)) {
+            .task(id: LoadKey(connection: model.connectionID, reload: reloadToken)) {
                 await load()
             }
             .refreshable { await load() }
+            .onChange(of: model.connectionID) {
+                // Nothing shown may come from the previous server.
+                version = nil
+                datasources = []
+                loadError = nil
+            }
         }
     }
 
     private struct LoadKey: Equatable {
-        var settings: ConnectionSettings?
+        var connection: Int
         var reload: Int
     }
 
@@ -92,14 +98,16 @@ struct SettingsView: View {
     }
 
     private func load() async {
+        let connection: Int = model.connectionID
         do {
             let newVersion: String = try await model.api.checkConnection()
             let found: [DatasourceRef] = try await model.api.discoverDatasources()
+            guard connection == model.connectionID else { return }
             version = newVersion
             datasources = found
             loadError = nil
         } catch {
-            if !Task.isCancelled {
+            if !Task.isCancelled && connection == model.connectionID {
                 loadError = error
             }
         }
