@@ -53,6 +53,14 @@ struct FleetView: View {
                         NavigationLink(value: host) {
                             HostRow(host: host)
                         }
+                        .swipeActions {
+                            if host.isRemembered {
+                                Button("Forget", role: .destructive) {
+                                    model.forgetHost(host.name)
+                                    hosts.removeAll { $0.name == host.name }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -91,10 +99,11 @@ struct FleetView: View {
 
     private func load() async {
         let api: any GrafanaAPI = model.api
+        let source: ConnectionSettings? = model.settings
         async let alertCount: Int? = Self.firingAlerts(api)
         do {
             let fetched: [HostSummary] = try await api.hosts()
-            hosts = fetched
+            hosts = model.withKnownHosts(fetched, fetchedWith: source)
             loadError = nil
             hasLoaded = true
         } catch {
@@ -185,6 +194,7 @@ private struct HostRow: View {
     }
 
     private var uptimeText: String {
+        if host.isRemembered { return "Not reporting" }
         if !host.isUp { return "Down" }
         guard let uptime = host.uptimeSeconds else { return "" }
         return Units.format(uptime, unit: "dtdurations")

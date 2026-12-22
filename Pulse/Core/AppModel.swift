@@ -8,12 +8,16 @@ import Observation
             guard !isPreview, settings != oldValue else { return }
             persistSettings()
             rebuildAPI()
+            knownHosts = AppModel.loadKnownHosts(for: settings)
         }
     }
 
     var api: any GrafanaAPI
 
     var isConfigured: Bool { settings != nil }
+
+    /// Host names seen on the current server and host label (see KnownHosts).
+    private(set) var knownHosts: Set<String> = []
 
     /// Seconds between refreshes of a visible screen.
     var refreshInterval: TimeInterval {
@@ -28,6 +32,7 @@ import Observation
 
     private static let settingsKey: String = "connectionSettings"
     private static let refreshKey: String = "refreshInterval"
+    private static let knownHostsKey: String = "knownHosts"
     private static let defaultRefresh: TimeInterval = 30
 
     init() {
@@ -48,6 +53,7 @@ import Observation
         }
         self.refreshInterval = storedRefresh > 0 ? storedRefresh : AppModel.defaultRefresh
         self.settings = storedSettings
+        self.knownHosts = AppModel.loadKnownHosts(for: storedSettings)
     }
 
     /// Configured and in memory only, for previews. Nothing is read or written.
@@ -119,10 +125,46 @@ import Observation
         if !isPreview {
             TokenStore.delete()
             UserDefaults.standard.removeObject(forKey: AppModel.settingsKey)
+            UserDefaults.standard.removeObject(forKey: AppModel.knownHostsKey)
         }
         token = ""
         settings = nil
         api = NotConfiguredAPI()
+    }
+
+    /// Remembers the fetched names and adds remembered hosts that are missing as Down.
+    /// `source` is the settings the hosts were fetched with; for any other server
+    /// the hosts are returned unchanged and nothing is remembered.
+    func withKnownHosts(_ fetched: [HostSummary], fetchedWith source: ConnectionSettings?) -> [HostSummary] {
+        guard let current = settings, current == source else { return fetched }
+        let names: Set<String> = Set(fetched.map { $0.name })
+        if !names.isSubset(of: knownHosts) {
+            knownHosts.formUnion(names)
+            persistKnownHosts()
+        }
+        return KnownHosts.merge(fetched, remembered: knownHosts)
+    }
+
+    /// Stops listing a host that no longer reports. It comes back if it reports again.
+    func forgetHost(_ name: String) {
+        guard knownHosts.remove(name) != nil else { return }
+        persistKnownHosts()
+    }
+
+    private func persistKnownHosts() {
+        guard !isPreview, let current = settings else { return }
+        let defaults = UserDefaults.standard
+        var all: [String: [String]] = (defaults.dictionary(forKey: AppModel.knownHostsKey) as? [String: [String]]) ?? [:]
+        all[KnownHosts.scope(current)] = knownHosts.sorted()
+        defaults.set(all, forKey: AppModel.knownHostsKey)
+    }
+
+    private static func loadKnownHosts(for settings: ConnectionSettings?) -> Set<String> {
+        guard let current = settings,
+              let all = UserDefaults.standard.dictionary(forKey: knownHostsKey) as? [String: [String]],
+              let names = all[KnownHosts.scope(current)]
+        else { return [] }
+        return Set(names)
     }
 
     private func persistSettings() {

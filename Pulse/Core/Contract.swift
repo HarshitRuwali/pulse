@@ -43,6 +43,8 @@ struct HostSummary: Hashable, Sendable, Identifiable {
     var uptimeSeconds: Double?
     var cpuCount: Int?
     var extraLabels: [String: String] = [:]   // e.g. role, os from node_uname_info
+    /// Grafana no longer lists it; shown because this device saw it before (KnownHosts).
+    var isRemembered: Bool = false
     var id: String { name }
 }
 

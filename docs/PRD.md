@@ -53,8 +53,10 @@ runtime:
 | Dashboards | `/api/search?type=dash-db`, `/api/dashboards/uid/<uid>` |
 
 Hosts are the values of one Prometheus label (`host` by default, configurable, e.g.
-`instance`) on `node_uname_info`. A host is up while it still reports that metric and
-none of its `up` series is zero.
+`instance`) on `node_uname_info` over the last 6 h. A host is up while it still reports that metric and
+none of its `up` series is zero. The app remembers every host it has seen, per server and
+host label, so a host that has been silent for longer than 6 h stays on the Fleet screen as
+"Not reporting" until it is forgotten with a swipe.
 
 Settings (Grafana URL, host label, datasource choice, refresh interval) live in
 UserDefaults. The token lives in the Keychain, readable only on this device after first
