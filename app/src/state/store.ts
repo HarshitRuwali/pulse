@@ -7,7 +7,7 @@ import { createGrafanaClient } from '../core/grafanaClient'
 import { AbortError, type Transport } from '../core/http'
 import { merge, scope } from '../core/knownHosts'
 import type { ConnectionSettings, DatasourceRef, GrafanaAPI, HostSummary } from '../core/types'
-import { extensionById } from '../extensions/registry'
+import { extensionById, extensions } from '../extensions/registry'
 import type { ExtensionSession } from '../extensions/types'
 import { themeById, type ThemeId } from '../theme/themes'
 
@@ -17,6 +17,7 @@ export interface Storage {
   remove(key: string): void
 }
 export interface Secrets {
+  /** Throws when the phone will not say, such as before its first unlock after a restart. */
   get(key: string): string | undefined
   set(key: string, value: string): void
   delete(key: string): void
@@ -31,6 +32,8 @@ export interface ExtensionConfig {
   links: Record<string, string>
 }
 export interface AppState {
+  /** The phone's secrets could not be read yet, so nothing else here can be trusted. */
+  isLocked: boolean
   settings?: ConnectionSettings
   /** Grows whenever the server, token or datasource changes. Loads key on it. */
   connectionID: number
@@ -93,12 +96,40 @@ export class AppStore {
   private attempt = 0
 
   constructor(private readonly device: Device) {
-    const { storage, secrets } = device
-    this.token = secrets.get(TOKEN) ?? ''
+    this.token = ''
+    this.current = this.read()
+    this.rebuildClient()
+  }
+
+  /** Reads everything again, once a locked phone has been unlocked. */
+  reload(): void {
+    this.sessions.clear()
+    const { connectionID } = this.current
+    this.current = this.read()
+    this.rebuildClient()
+    this.update({ connectionID: connectionID + 1 })
+  }
+
+  private read(): AppState {
+    const { storage, secrets } = this.device
+    let isLocked = false
+    try {
+      // The Keychain outlives the app. A fresh install must not find an old one's tokens.
+      if (storage.getString('installed') === undefined) {
+        secrets.get(TOKEN)
+        this.deleteAllSecrets()
+        storage.set('installed', 'yes')
+      }
+      this.token = secrets.get(TOKEN) ?? ''
+    } catch {
+      isLocked = true
+      this.token = ''
+    }
     const settings = this.token === '' ? undefined : readSettings(storage)
     const appearance = storage.getString('appearance')
     const refresh = Number(storage.getString('refreshSeconds'))
-    this.current = {
+    return {
+      isLocked,
       ...(settings ? { settings } : {}),
       connectionID: 1,
       theme: themeById(storage.getString('theme')).id,
@@ -107,7 +138,6 @@ export class AppStore {
       notifies: storage.getString('notifies') === 'yes',
       extensions: readExtensions(storage),
     }
-    this.rebuildClient()
   }
 
   getState = (): AppState => this.current
@@ -195,9 +225,8 @@ export class AppStore {
   /** Removes the address, every token, remembered hosts and extension settings. */
   signOut(): void {
     this.attempt++
-    const { storage, secrets } = this.device
-    for (const id of Object.keys(this.current.extensions)) this.deleteExtensionSecrets(id)
-    secrets.delete(TOKEN)
+    const { storage } = this.device
+    this.deleteAllSecrets()
     for (const key of ['settings', 'knownHosts', 'extensions']) storage.remove(key)
     this.sessions.clear()
     this.token = ''
@@ -276,7 +305,8 @@ export class AppStore {
     this.sessions.set(id, session)
     this.writeExtensions({
       ...this.current.extensions,
-      [id]: { values: open, links: sameServer ? saved.links : {} },
+      // Read now, not before the check: the user may have corrected a link meanwhile.
+      [id]: { values: open, links: sameServer ? this.current.extensions[id]?.links ?? {} : {} },
     })
     return summary
   }
@@ -318,6 +348,10 @@ export class AppStore {
     this.writeExtensions({ ...this.current.extensions, [id]: { ...config, links } })
   }
 
+  private deleteAllSecrets(): void {
+    this.device.secrets.delete(TOKEN)
+    for (const extension of extensions) this.deleteExtensionSecrets(extension.id)
+  }
   private deleteExtensionSecrets(id: string): void {
     for (const field of extensionById(id)?.fields ?? []) {
       if (field.secret) this.device.secrets.delete(secretKey(id, field.key))

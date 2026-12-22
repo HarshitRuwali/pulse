@@ -273,7 +273,7 @@ export const proxmox: Extension = {
   name: 'Proxmox VE',
   summary: 'Start, reboot, shut down and stop VMs and containers.',
   fields: [
-    { key: 'baseURL', label: 'Address', placeholder: 'https://proxmox.example.com:8006', secret: false, required: true },
+    { key: 'baseURL', label: 'Address', placeholder: 'https://proxmox.example.com:8006', help: 'Proxmox signs its own certificate by default. Install its CA on this phone and trust it first, or use a name with a trusted certificate.', secret: false, required: true },
     { key: 'tokenId', label: 'Token ID', placeholder: 'user@realm!name', help: 'The token needs VM.Audit and VM.PowerMgmt.', secret: false, required: true },
     { key: 'tokenSecret', label: 'Token secret', secret: true, required: true },
     { key: 'protectedTags', label: 'Protected tags', help: 'Guests with one of these tags also need their name typed.', secret: false, required: false, defaultValue: 'critical' },

@@ -20,7 +20,10 @@ final class HybridPulseKit: HybridPulseKitSpec {
     lookup[kSecMatchLimit as String] = kSecMatchLimitOne
     var result: CFTypeRef?
     let status = SecItemCopyMatching(lookup as CFDictionary, &result)
-    guard status == errSecSuccess, let data = result as? Data else { return nil }
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess, let data = result as? Data else {
+      throw RuntimeError("Could not read the Keychain (status \(status)).")
+    }
     return String(data: data, encoding: .utf8)
   }
 
@@ -56,7 +59,10 @@ final class HybridPulseKit: HybridPulseKitSpec {
     let promise: any Promise<AuthResult> = .pending()
     context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { passed, error in
       let result = passed ? AuthResult.ok : Self.result(for: error)
-      DispatchQueue.main.async { promise.resolve(result: result) }
+      DispatchQueue.main.async {
+        // Kept until here: a context that goes away takes its question with it.
+        withExtendedLifetime(context) { promise.resolve(result: result) }
+      }
     }
     return promise
   }
@@ -118,7 +124,7 @@ final class HybridPulseKit: HybridPulseKitSpec {
       return
     }
     // Another server, or none: what was known about the old one means nothing.
-    for key in ["address", "hostLabel", "known", "lastCheck", "opened"] {
+    for key in ["address", "hostLabel", "known", "missing", "lastCheck", "opened"] {
       defaults.removeObject(forKey: "alertWatch." + key)
     }
     guard let address else {
@@ -134,12 +140,25 @@ final class HybridPulseKit: HybridPulseKitSpec {
     let defaults = UserDefaults.standard
     guard defaults.string(forKey: "alertWatch.address") != nil else { return }
     defaults.set(Dictionary(zip(ids, names), uniquingKeysWith: { first, _ in first }), forKey: "alertWatch.known")
+    defaults.removeObject(forKey: "alertWatch.missing")
     UNUserNotificationCenter.current().setBadgeCount(ids.count)
   }
 
   var lastAlertCheck: Double? {
     let time = UserDefaults.standard.double(forKey: "alertWatch.lastCheck")
     return time > 0 ? time : nil
+  }
+
+  private var openedObserver: NSObjectProtocol?
+  var onOpenedFromNotification: (any Callback<(), Void>)? {
+    didSet {
+      openedObserver.map(NotificationCenter.default.removeObserver)
+      openedObserver = nil
+      guard let callback = onOpenedFromNotification else { return }
+      openedObserver = NotificationCenter.default.addObserver(
+        forName: Notification.Name("PulseOpenedFromNotification"), object: nil, queue: .main
+      ) { _ in try? callback.callSync(()) }
+    }
   }
 
   func takeOpenedFromNotification() throws -> Bool {

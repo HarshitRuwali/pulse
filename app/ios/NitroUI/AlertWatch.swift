@@ -18,6 +18,7 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
     static let address = "alertWatch.address"
     static let hostLabel = "alertWatch.hostLabel"
     static let known = "alertWatch.known"
+    static let missing = "alertWatch.missing"
     static let lastCheck = "alertWatch.lastCheck"
     static let opened = "alertWatch.opened"
   }
@@ -73,14 +74,22 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
 
     let known = defaults.dictionary(forKey: Keys.known) as? [String: String]
     let current = Dictionary(found.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-    defaults.set(current, forKey: Keys.known)
     defaults.set(Date().timeIntervalSince1970 * 1000, forKey: Keys.lastCheck)
     // The first check only learns what is already firing.
-    guard let known else { return true }
+    guard let known else {
+      defaults.set(current, forKey: Keys.known)
+      return true
+    }
 
     let label = defaults.string(forKey: Keys.hostLabel) ?? "host"
     let new = found.filter { known[$0.id] == nil }
-    let resolved = known.filter { current[$0.key] == nil }.map(\.value).sorted()
+    // Gone twice in a row: a Grafana that has just started lists no alerts for a while.
+    let gone = known.filter { current[$0.key] == nil }
+    let goneBefore = Set(defaults.stringArray(forKey: Keys.missing) ?? [])
+    let resolved = gone.filter { goneBefore.contains($0.key) }.map(\.value).sorted()
+    let waiting = gone.filter { !goneBefore.contains($0.key) }
+    defaults.set(current.merging(waiting) { now, _ in now }, forKey: Keys.known)
+    defaults.set(Array(waiting.keys), forKey: Keys.missing)
     if new.count > 3 {
       await notify("\(new.count) new alerts", Set(new.map(\.name)).sorted().joined(separator: ", "), sound: true)
     } else {
@@ -119,6 +128,7 @@ final class AlertWatch: NSObject, UNUserNotificationCenterDelegate {
     withCompletionHandler done: @escaping () -> Void
   ) {
     defaults.set(true, forKey: Keys.opened)
+    NotificationCenter.default.post(name: Notification.Name("PulseOpenedFromNotification"), object: nil)
     done()
   }
 

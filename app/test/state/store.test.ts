@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { isAbort, type HttpRequest, type Transport } from '../../src/core/http'
 import { proxmox } from '../../src/extensions/proxmox'
-import { follow } from '../../src/state/follow'
+import { ActivityBoard } from '../../src/state/activity'
+import { follow, type Outcome } from '../../src/state/follow'
 import { AppStore, type Secrets, type Storage } from '../../src/state/store'
 
 function memory() {
@@ -138,9 +139,55 @@ describe('extensions', () => {
   })
 })
 
+describe('the Keychain outlives the app', () => {
+  test('a fresh install drops what an old one left', () => {
+    const m = memory(); m.vault.set('grafana-token', 'old'); m.vault.set('extension.proxmox.tokenSecret', SECRET)
+    new AppStore({ ...m, ...server() })
+    expect(m.vault.size).toBe(0)
+  })
+  test('sign out also removes a secret no setting mentions', async () => {
+    const m = memory(); const store = new AppStore({ ...m, ...server() })
+    m.vault.set('extension.proxmox.tokenSecret', SECRET); store.signOut()
+    expect(m.vault.size).toBe(0)
+  })
+  test('a locked phone is not a signed out one', async () => {
+    const m = memory(); const s = server()
+    await new AppStore({ ...m, ...s }).connect('https://grafana.example.com', 't', 'host')
+    let locked = true
+    const store = new AppStore({ ...m, ...s, secrets: { ...m.secrets, get: (k) => { if (locked) throw new Error('locked'); return m.secrets.get(k) } } })
+    expect(store.getState().isLocked).toBe(true); expect(m.vault.size).toBe(1)
+    locked = false; store.reload()
+    expect(store.getState().isLocked).toBe(false); expect(store.getState().settings?.baseURL).toBe('https://grafana.example.com')
+  })
+})
+test('a link corrected while settings are being checked is kept', async () => {
+  const m = memory(); const s = server(); let gate: Promise<void> = Promise.resolve(); let open = () => {}
+  const store = new AppStore({ ...m, transport: async (r) => { await gate; return s.transport(r) } })
+  await store.saveExtension('proxmox', pve)
+  gate = new Promise((resolve) => { open = resolve })
+  const saving = store.saveExtension('proxmox', { ...pve, tokenSecret: '' })
+  store.linkHost('proxmox', 'host-a', 'node-a/qemu/104'); open(); await saving
+  expect(store.getState().extensions['proxmox']?.links).toEqual({ 'host-a': 'node-a/qemu/104' })
+})
+
+describe('activity', () => {
+  const task = { id: 'x', poll: async () => ({ state: 'succeeded' as const }) }
+  test('one action per machine at a time', async () => {
+    let finish = (_: Outcome) => {}; const board = new ActivityBoard(() => new Promise((resolve) => { finish = resolve }))
+    const first = board.start('a', 'Reboot', async () => task); await Promise.resolve(); await Promise.resolve()
+    expect(board.start('a', 'Force stop', async () => task)).rejects.toThrow('Nothing was sent')
+    expect(board.isBusy('b')).toBe(false)
+    finish({ kind: 'succeeded' }); expect(await first).toEqual({ kind: 'succeeded' }); expect(board.isBusy('a')).toBe(false)
+  })
+  test('a refusal leaves nothing behind', async () => {
+    const board = new ActivityBoard(); await board.start('a', 'Reboot', async () => { throw new Error('no') }).catch(() => {})
+    expect(board.getState()).toEqual({})
+  })
+})
+
 describe('preferences', () => {
   test('bad saved values fall back', () => {
-    const m = memory(); m.map.set('refreshSeconds', 'x'); m.map.set('theme', 'x'); m.map.set('settings', '{bad'); m.vault.set('grafana-token', 't')
+    const m = memory(); m.map.set('installed', 'yes'); m.map.set('refreshSeconds', 'x'); m.map.set('theme', 'x'); m.map.set('settings', '{bad'); m.vault.set('grafana-token', 't')
     const state = new AppStore({ ...m, ...server() }).getState()
     expect([state.refreshSeconds, state.theme, state.appearance, state.settings]).toEqual([30, 'orchid', 'system', undefined])
   })

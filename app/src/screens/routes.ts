@@ -1,6 +1,6 @@
 import { useNavigation, type StackNavigationProp } from 'nitro-ui-navigation'
 import type { AlertInstance, DashboardRef } from '../core/types'
-import type { Resource, ResourceAction } from '../extensions/types'
+import type { ExtensionSession, Resource, ResourceAction } from '../extensions/types'
 
 export type Routes = {
   Home: undefined
@@ -11,6 +11,6 @@ export type Routes = {
   Settings: undefined
   Extension: { id: string }
   Link: { extensionId: string; host: string }
-  Action: { extensionId: string; resource: Resource; action: ResourceAction }
+  Action: { extensionId: string; session: ExtensionSession; resource: Resource; action: ResourceAction }
 }
 export const useNav = () => useNavigation<StackNavigationProp<Routes>>()

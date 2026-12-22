@@ -27,7 +27,9 @@ const until = async (what: string, ms = 4000) => {
   throw new Error(`Never showed "${what}". It shows:\n${texts()}`)
 }
 
+let store: typeof import('../../src/state/device').store
 beforeAll(async () => {
+  store = (await import('../../src/state/device')).store
   const { App } = await import('../../src/App')
   await act(async () => { ui = create(<App />, { createNodeMock: () => nativeView }) })
 })
@@ -98,6 +100,43 @@ test('a protected machine needs its name', async () => {
   await type('Type host-core to unlock', 'host-core'); await settle()
   await press('hold to force stop'); await until('done.', 8000); expect(sent('/104/status/stop')).toBe(1)
   await press('Back'); await press('Back')
+})
+test('after Face ID is cancelled the name must be typed again', async () => {
+  await press('host-core'); await until('Wrong machine?'); await press('Start'); phone.auth = 'cancelled'
+  await type('Type host-core to unlock', 'host-core'); await settle(); await press('hold to start')
+  expect(button('hold to start').props['isEnabled']).toBe(false); phone.auth = 'ok'
+  await press('Back'); await press('Back')
+})
+test('leaving the page while holding sends nothing', async () => {
+  await act_('host-b', 'Reboot')
+  const hold = button('hold to reboot').props['gestureRecognizers'][0]
+  await act(async () => { hold.onLongPress({ state: 1 }, nativeView) })
+  await press('Back'); await settle(1300)
+  expect(sent('/101/status/')).toBe(0); await press('Back')
+})
+test('leaving during Face ID sends nothing', async () => {
+  await act_('host-b', 'Reboot')
+  let answer = (_: 'ok') => {}; phone.ask = new Promise((resolve) => { answer = resolve })
+  await press('hold to reboot'); await press('Back'); await act(async () => { answer('ok') }); await settle(200); phone.ask = undefined
+  expect(sent('/101/status/')).toBe(0); await press('Back')
+})
+test('a running action is shown and cannot be sent again after leaving', async () => {
+  proxmox.setTaskMs(2500)
+  await act_('host-b', 'Reboot'); await press('hold to reboot'); await until('in progress'); await press('Back')
+  await until('in progress'); expect(() => button('Reboot')).toThrow(); expect(() => button('Force stop')).toThrow()
+  await until('done', 9000); expect(sent('/101/status/reboot')).toBe(1); await until('running'); button('Force stop')
+  proxmox.setTaskMs(30); await press('Back')
+}, 15000)
+test('an action opened before the Proxmox connection changed is refused', async () => {
+  await act_('host-b', 'Reboot'); const before = sent('/101/status/')
+  await act(async () => { await store.saveExtension('proxmox', { baseURL: `http://localhost:${new URL(proxmox.url).port}`, tokenId: FAKE_TOKEN_ID, tokenSecret: FAKE_TOKEN_SECRET, protectedTags: 'critical' }) })
+  await press('hold to reboot'); await until('The connection was changed'); expect(sent('/101/status/')).toBe(before)
+  await press('Back'); await press('Back')
+})
+test('a notification opens Alerts from any page', async () => {
+  await press('host-a'); phone.openedFromNotification = true
+  await act(async () => { phone.onOpened?.() }); await settle(); await until('MemoryAlmostFull')
+  expect(button('alerts').props['isSelected']).toBe(true); await press('fleet'); await until('host-a')
 })
 test('a failed task says so', async () => {
   await act_('host-stuck', 'Shut down'); await press('hold to shut down'); await until('it failed.', 8000)

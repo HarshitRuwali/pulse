@@ -81,7 +81,7 @@ export function Board({ route }: { route: { params: { board: DashboardRef } } })
         return (
           <View key={key} layout={{ gap: 14 }}>
             {group.title ? (
-              <Press label={group.title} hint={isClosed ? 'Opens this row' : 'Closes this row'} layout={{ minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 }}
+              <Press label={group.title} hint={isClosed ? 'Opens this row' : 'Closes this row'} layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 }}
                 onPress={() => { const next = new Set(closed); if (!next.delete(key)) next.add(key); setClosed(next) }}>
                 <Display size={14} tone="label">{`${isClosed ? '+' : '-'} ${group.title}`}</Display>
               </Press>
@@ -156,6 +156,8 @@ function VariablePicker({ variable, onSelect }: { variable: TemplateVariable; on
   const summary = isAll ? 'All' : variable.current.length > 1 ? `${variable.current.length} selected` : variable.current[0] ?? 'None'
   const title = variable.label ?? variable.name
   const options = variable.options.filter((o) => o !== ALL)
+  const [search, setSearch] = useState('')
+  const matching = options.filter((o) => o.toLowerCase().includes(search.trim().toLowerCase()))
   const toggle = (option: string) => {
     if (!variable.multi) { onSelect([option]); setOpen(false); return }
     const chosen = new Set(isAll ? [] : variable.current)
@@ -173,16 +175,18 @@ function VariablePicker({ variable, onSelect }: { variable: TemplateVariable; on
         <Figure layout={{ flex: 1, flexShrink: 1 }} align="end">{summary}</Figure>
         <Icon name={isOpen ? 'chevron.up' : 'chevron.down'} size={11} color={p.faint} />
       </Press>
+      {isOpen && options.length > 12 ? <Field label={`Search ${title}`} placeholder={`Search ${title}`} returnKey="search" onChange={setSearch} /> : undefined}
       {isOpen ? (
         <Card padding={0}>
           {variable.includeAll ? <Row title="All" isSelected={isAll} showsChevron={false} onPress={() => { onSelect([ALL]); setOpen(false) }} /> : undefined}
-          {options.slice(0, 100).map((option, i) => (
+          {matching.slice(0, 60).map((option, i) => (
             <View key={option}>
               {i > 0 || variable.includeAll ? <Divider /> : undefined}
               <Row title={option} isSelected={!isAll && variable.current.includes(option)} showsChevron={false} onPress={() => { toggle(option) }} />
             </View>
           ))}
-          {options.length === 0 ? <Row title="No values" /> : undefined}
+          {matching.length === 0 ? <Row title="No values" /> : undefined}
+          {matching.length > 60 ? <Row title={`${matching.length - 60} more`} subtitle="Search to narrow the list" /> : undefined}
         </Card>
       ) : undefined}
     </View>

@@ -13,7 +13,7 @@ export type NotificationPermission = 'on' | 'off' | 'undecided'
 @iOS({ language: 'swift', implementation: { className: 'HybridPulseKit' } })
 export declare class PulseKit extends HybridObject {
   public constructor()
-  /** Reads a secret from the Keychain. */
+  /** Undefined when there is none. Throws when the Keychain cannot be read, such as before the first unlock. */
   getSecret(key: string): string | undefined
   /** Stores a secret on this device only, readable after the first unlock. Throws when it cannot. */
   setSecret(key: string, value: string): void
@@ -37,6 +37,8 @@ export declare class PulseKit extends HybridObject {
   markAlertsSeen(ids: string[], names: string[]): void
   /** When the last background check finished, in epoch milliseconds. */
   readonly lastAlertCheck: number | undefined
+  /** Called when a notification is tapped, for a running app. */
+  onOpenedFromNotification: (() => void) | undefined
   /** True once after the user opened the app from a notification. */
   takeOpenedFromNotification(): boolean
 }

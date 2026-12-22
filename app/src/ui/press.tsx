@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AnimationCurve, GestureRecognizerState, LongPressGestureRecognizer, TapGestureRecognizer, View,
   type SharedViewProps, type ViewRef,
@@ -88,8 +88,11 @@ export function HoldButton({ title, tone, isEnabled, onConfirm }: {
   const action = useRef({ onConfirm, isEnabled })
   action.current = { onConfirm, isEnabled }
 
+  // The recognizer is detached when the page goes away, so it never says "cancelled".
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => { clearTimeout(timer.current) }, [])
+
   const gestures = useMemo(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined
     const place = (part: number) => {
       const view = fill.current
       if (!view) return
@@ -111,15 +114,14 @@ export function HoldButton({ title, tone, isEnabled, onConfirm }: {
         fill.current?.setHidden(false)
         place(0)
         move(1, HOLD_SECONDS)
-        timer = setTimeout(() => {
-          timer = undefined
+        clearTimeout(timer.current)
+        timer.current = setTimeout(() => {
           setHolding(false)
           kit.haptic('warning')
           action.current.onConfirm()
         }, HOLD_SECONDS * 1000)
       } else if (state === GestureRecognizerState.Ended || state === GestureRecognizerState.Cancelled) {
-        if (timer !== undefined) clearTimeout(timer)
-        timer = undefined
+        clearTimeout(timer.current)
         setHolding(false)
         move(0, 0.15)
       }

@@ -65,7 +65,7 @@ export function Plot({ series, unit, decimals, from, to, rules = [], min, max, l
           {all.map((s) => (
             <Press key={s.key} label={`${s.name}, ${text(s.points.at(-1)?.value ?? NaN)}`} hint="Shows or hides this line" isSelected={!hidden.has(s.key)}
               onPress={() => { setHidden(toggled(hidden, s.key)) }}
-              layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32, maxWidth: '100%' }}
+              layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, minWidth: 44, maxWidth: '100%' }}
               style={{}}>
               <View layout={{ width: 10, height: 3 }} style={{ background: hidden.has(s.key) ? p.faint : s.color, cornerRadius: 1.5 }} />
               <Body size={11.5} tone={hidden.has(s.key) ? 'faint' : 'dim'} lines={1} layout={{ flexShrink: 1 }}>{s.name}</Body>

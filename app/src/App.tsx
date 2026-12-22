@@ -12,10 +12,10 @@ import { Host } from './screens/Host'
 import { Logs, LogsPage } from './screens/Logs'
 import { useNav, type Routes } from './screens/routes'
 import { ExtensionPage, Settings, Setup } from './screens/Settings'
-import { kit } from './state/device'
+import { kit, store } from './state/device'
 import { useAppState, useForeground, useLoad } from './state/hooks'
 import { rgba } from './theme/themes'
-import { Icon } from './ui/parts'
+import { Icon, Loading, Page } from './ui/parts'
 import { Press } from './ui/press'
 import { Display, Figure } from './ui/text'
 import { ThemeProvider, useTheme } from './ui/theme'
@@ -37,7 +37,21 @@ function Home() {
   const [tab, setTab] = useState<Tab>('fleet')
   useEffect(() => { if (!isConnected) setTab('fleet') }, [isConnected])
   const isForeground = useForeground()
-  useEffect(() => { if (isForeground && kit.takeOpenedFromNotification()) setTab('alerts') }, [isForeground])
+  const isLocked = useAppState((s) => s.isLocked)
+  useEffect(() => { if (isForeground && isLocked) store.reload() }, [isForeground, isLocked])
+  const nav = useNav()
+  useEffect(() => {
+    const open = () => {
+      if (!kit.takeOpenedFromNotification()) return
+      setTab('alerts')
+      nav.popToTop()
+    }
+    // Once for a tap that started the app, then as they come.
+    if (isForeground) open()
+    kit.onOpenedFromNotification = open
+    return () => { kit.onOpenedFromNotification = undefined }
+  }, [isForeground, nav])
+  if (isLocked) return <Page title="pulse"><Loading what="this phone's keychain" /></Page>
   if (!isConnected) return <Setup />
   const Screen = { fleet: Fleet, alerts: Alerts, boards: Boards, logs: Logs }[tab]
   return (
@@ -100,7 +114,9 @@ function Dock({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) => void }) {
 function useAlertWatch() {
   const address = useAppState((s) => (s.notifies ? s.settings?.baseURL : undefined))
   const label = useAppState((s) => s.settings?.hostLabel) ?? 'host'
-  useEffect(() => { kit.watchAlerts(address, label) }, [address, label])
+  const isLocked = useAppState((s) => s.isLocked)
+  // While locked there seems to be no server; acting on that would wipe what was known.
+  useEffect(() => { if (!isLocked) kit.watchAlerts(address, label) }, [address, label, isLocked])
 }
 
 export function App() {

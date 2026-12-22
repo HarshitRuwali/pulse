@@ -24,8 +24,8 @@ export function Page({ title, onBack, right, children, hasDock = false }: {
     <View layout={{ flex: 1 }} style={{ background: p.bg }}>
       <View layout={{ paddingTop: insets.top + 6, paddingHorizontal: GUTTER, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: insets.top + 56 }}>
         {onBack ? (
-          <Press label="Back" onPress={onBack} layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderWidth: 1 }}
-            style={{ background: p.surface, cornerRadius: 20, borderColor: hairline }}>
+          <Press label="Back" onPress={onBack} layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderWidth: 1 }}
+            style={{ background: p.surface, cornerRadius: 22, borderColor: hairline }}>
             <Icon name="chevron.left" size={15} color={p.dim} />
           </Press>
         ) : undefined}
@@ -117,7 +117,7 @@ export function Segmented<T extends string>({ options, value, onChange, isWide =
     <View layout={{ flexDirection: 'row', padding: 2, ...(isWide ? {} : { alignSelf: 'flex-start' }) }} style={{ background: track, cornerRadius: 11 }}>
       {options.map((option) => (
         <Press key={option.id} label={option.title} isSelected={option.id === value} onPress={() => { onChange(option.id) }}
-          layout={{ height: 34, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', ...(isWide ? { flex: 1 } : {}) }}
+          layout={{ height: 40, minWidth: 44, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', ...(isWide ? { flex: 1 } : {}) }}
           style={{ cornerRadius: 9, ...(option.id === value ? { background: p.raised } : {}) }}>
           <Body size={12.5} weight="medium" lines={1} tone={option.id === value ? 'text' : 'dim'}>{option.title}</Body>
         </Press>

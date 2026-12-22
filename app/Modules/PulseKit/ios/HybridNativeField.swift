@@ -87,6 +87,16 @@ final class FieldEditor: NSObject, UITextFieldDelegate {
   var isSecret = false { didSet { display() } }
   private var value = ""
 
+  override init() {
+    super.init()
+    // iOS photographs the screen for the app switcher right after this.
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(leaveScreen), name: UIApplication.didEnterBackgroundNotification, object: nil)
+  }
+  @objc private func leaveScreen() {
+    if isSecret { field?.resignFirstResponder() }
+  }
+
   func setText(_ text: String) {
     value = text
     display()

@@ -113,7 +113,7 @@ export function startFakeProxmox(port = 8006, taskMs = 2000) {
       return response
     },
   })
-  return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true), log }
+  return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true), log, setTaskMs: (ms: number) => { taskMs = ms } }
 }
 
 if (import.meta.main) {

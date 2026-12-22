@@ -5,7 +5,7 @@ import { groupAlerts } from '../core/alerts'
 import type { AlertInstance } from '../core/types'
 import { format } from '../core/units'
 import { useAppState, useLoad } from '../state/hooks'
-import { Button } from '../ui/press'
+import { Button, TextButton } from '../ui/press'
 import { Card, Divider, Empty, Loading, Notice, Page, Row, Section } from '../ui/parts'
 import { Body, Display } from '../ui/text'
 import { useTheme } from '../ui/theme'
@@ -26,9 +26,11 @@ export function AlertRows({ alerts, onHost = false }: { alerts: AlertInstance[];
   const nav = useNav()
   const color = useAlertColor()
   const hostLabel = useAppState((s) => s.settings?.hostLabel) ?? 'host'
+  // Every row is a real native view, and thousands of them stop the app.
+  const [limit, setLimit] = useState(40)
   return (
     <Card padding={0}>
-      {alerts.map((alert, i) => (
+      {alerts.slice(0, limit).map((alert, i) => (
         <View key={alert.id}>
           {i > 0 ? <Divider /> : undefined}
           <Row title={alert.name} dot={color(alert)} value={age(alert.activeSince)}
@@ -36,6 +38,11 @@ export function AlertRows({ alerts, onHost = false }: { alerts: AlertInstance[];
             onPress={() => { nav.push('Alert', { alert }) }} />
         </View>
       ))}
+      {alerts.length > limit ? (
+        <View layout={{ alignItems: 'center' }}>
+          <TextButton title={`Show more (${alerts.length - limit} left)`} onPress={() => { setLimit(limit + 80) }} />
+        </View>
+      ) : undefined}
     </Card>
   )
 }

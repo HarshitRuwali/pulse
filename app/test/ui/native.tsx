@@ -54,19 +54,24 @@ export const phone = {
   seen: [] as string[],
   permission: 'on' as 'on' | 'off' | 'undecided',
   openedFromNotification: false,
+  onOpened: undefined as (() => void) | undefined,
+  locked: false,
+  /** When set, Face ID stays on screen until this resolves. */
+  ask: undefined as Promise<'ok'> | undefined,
 }
 mock.module('app-pulsekit', () => ({
   Touchable: 'Touchable', NativeTextField: 'NativeTextField', ChartView: 'ChartView',
   PulseKit: class {
     reduceMotion = false
-    getSecret(key: string) { return phone.secrets.get(key) }
+    getSecret(key: string) { if (phone.locked) throw new Error('locked'); return phone.secrets.get(key) }
     setSecret(key: string, value: string) { phone.secrets.set(key, value) }
     deleteSecret(key: string) { phone.secrets.delete(key) }
-    async authenticate(reason: string) { phone.reasons.push(reason); return phone.auth }
+    async authenticate(reason: string) { phone.reasons.push(reason); return phone.ask ?? phone.auth }
     haptic() {}
     announce() {}
     hasTailnetAddress() { return false }
     lastAlertCheck = undefined
+    set onOpenedFromNotification(open: (() => void) | undefined) { phone.onOpened = open }
     async notificationPermission() { return phone.permission }
     async requestNotifications() { return phone.permission }
     watchAlerts(address: string | undefined) { phone.watching = address }
