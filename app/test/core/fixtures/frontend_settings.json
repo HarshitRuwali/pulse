@@ -1,0 +1,5 @@
+{"defaultDatasource":"Metrics","datasources":{
+  "Logs":{"uid":"example-loki","type":"loki","name":"Logs"},
+  "Metrics":{"uid":"example-prom","type":"prometheus","name":"Metrics"},
+  "-- Mixed --":{"type":"datasource","name":"-- Mixed --"}
+}}

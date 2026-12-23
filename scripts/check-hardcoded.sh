@@ -7,7 +7,9 @@
 #   scripts/check-hardcoded.sh --staged   # only what is about to be committed
 #
 # Allowed: documentation ranges 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24,
-# loopback, 0.0.0.0, and example.com/.org/.net names.
+# loopback, 0.0.0.0, 100.64.0.0 (the start of the shared range Tailscale uses, not
+# a host), and example.com/.org/.net names. Lock files are skipped: package@version
+# reads like an email address.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -28,8 +30,8 @@ while IFS= read -r f; do
   [[ -n "$f" ]] || continue
   [[ -f "$f" ]] || continue
   case "$f" in
-    scripts/check-hardcoded.sh|Config/Local.example.xcconfig) continue ;;
-    *.png|*.jpg|*.pdf) continue ;;
+    scripts/check-hardcoded.sh|Config/Local.example.xcconfig|app/Config/Local.example.xcconfig) continue ;;
+    *.png|*.jpg|*.pdf|*.otf|*.ttf|*.jar|*.keystore|*/bun.lock) continue ;;
   esac
   if [[ "${1:-}" == "--staged" ]]; then content=$(git show ":$f"); else content=$(cat "$f"); fi
 
@@ -37,7 +39,7 @@ while IFS= read -r f; do
   while IFS= read -r ip; do
     [[ -z "$ip" ]] && continue
     case "$ip" in
-      192.0.2.*|198.51.100.*|203.0.113.*|127.0.0.1|0.0.0.0) ;;
+      192.0.2.*|198.51.100.*|203.0.113.*|127.0.0.1|0.0.0.0|100.64.0.0) ;;
       *) # skip version-like strings such as 1.2.3.4 in build settings only if all octets < 10
          if [[ "$ip" =~ ^[0-9]\.[0-9]\.[0-9]\.[0-9]$ ]]; then continue; fi
          report "$f: IPv4 address $ip" ;;

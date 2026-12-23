@@ -1,0 +1,8 @@
+// Shared build settings. Your Apple team and bundle prefix go in Config/Local.xcconfig,
+// which git ignores: copy Config/Local.example.xcconfig and fill it in.
+#include "../.nitro/NitroUI.xcconfig"
+
+PULSE_BUNDLE_ID_PREFIX = com.example
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

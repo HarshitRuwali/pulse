@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 SIZE = 1024
 SCALE = 2  # drawn larger, then reduced, for smooth edges
-OUT = Path(__file__).resolve().parent.parent / "Pulse/Assets.xcassets/AppIcon.appiconset"
+OUT = Path(__file__).resolve().parent.parent / "app/ios/NitroUI/Assets.xcassets/AppIcon.appiconset"
 
 # The trace, in icon coordinates. The last point is the centre of the dot.
 TRACE = [(150, 560), (330, 560), (400, 440), (490, 760), (600, 270), (680, 560), (800, 560)]
