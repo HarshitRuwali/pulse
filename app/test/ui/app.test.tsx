@@ -57,7 +57,7 @@ test('connects from the first screen', async () => {
   expect(phone.secrets.get('grafana-token')).toBe(FAKE_GRAFANA_TOKEN)
 })
 test('the widgets get the same news, and no secrets', () => {
-  const widget = JSON.parse(phone.widget ?? '{}'); expect([widget.up, widget.down, widget.alerts]).toEqual([5, ['host-c'], 3]); expect(widget.spark.length).toBeGreaterThan(20); expect(phone.widget).not.toContain(FAKE_GRAFANA_TOKEN)
+  const widget = JSON.parse(phone.widget ?? '{}'); expect([widget.up, widget.down, widget.alerts]).toEqual([6, ['host-c'], 3]); expect(widget.spark.length).toBeGreaterThan(20); expect(phone.widget).not.toContain(FAKE_GRAFANA_TOKEN)
 })
 test('fleet: list layout', async () => { await press('List'); expect(texts()).toContain('host-stuck'); await press('Graphs') })
 test('alerts, then one alert, then its machine', async () => {
@@ -95,7 +95,7 @@ test('proxmox connects from settings', async () => {
   await press('Proxmox VE'); await until('Protected tags')
   await type('Address', `http://localhost:${new URL(proxmox.url).port}`)
   await type('Token ID', FAKE_TOKEN_ID); await type('Token secret', FAKE_TOKEN_SECRET)
-  await press('Connect'); await until('7 machines')
+  await press('Connect'); await until('7 machines. Open Fleet and tap one'); await until('unlocked')
   await press('Back'); await press('Back'); await press('fleet'); await until('host-a')
 })
 test('nothing is sent when Face ID is cancelled', async () => {
@@ -107,6 +107,14 @@ test('reboot is sent once and its real result is shown', async () => {
   await press('hold to reboot'); await until('done.', 8000)
   expect(sent('/100/status/reboot')).toBe(1); expect(phone.reasons.at(-1)).toContain('host-a')
   await press('Back'); await press('Back')
+})
+test('an alert has the buttons of the machine it is about', async () => {
+  const before = proxmox.log.filter((l) => l.method === 'POST').length
+  await press('alerts'); await press('MemoryAlmostFull'); await until('Force stop'); button('Shut down'); button('Open host-stuck')
+  await press('Reboot'); await until('hold to reboot'); expect(texts()).toContain('host-stuck'); await press('Back')
+  // An alert about no machine has none.
+  await press('Back'); await press('BackupAge'); await until('labels'); await settle(200); expect(() => button('Reboot')).toThrow()
+  await press('Back'); await press('fleet'); await until('host-a'); expect(proxmox.log.filter((l) => l.method === 'POST').length).toBe(before)
 })
 test('a protected machine needs its name', async () => {
   await act_('host-core', 'Force stop'); expect(texts()).toContain('This machine is protected')
@@ -155,7 +163,7 @@ test('a notification opens Alerts from any page', async () => {
 })
 test('a machine Grafana does not know can be found and controlled', async () => {
   await until('running ·'); await press('Proxmox VE'); await until('work-vm'); await type('Search machines', 'work'); await settle()
-  expect(() => button('host-a')).toThrow(); await press('work-vm'); await until('Grafana has no metrics')
+  expect(() => button('host-a')).toThrow(); await press('work-vm'); await until('No Grafana host is matched')
   expect(texts()).toContain('62%'); await press('Shut down'); await press('hold to shut down'); await until('done.', 8000)
   expect(sent('/300/status/shutdown')).toBe(1); await press('Back'); await until('stopped'); button('Start'); await press('Back'); await press('Back')
 })
@@ -163,11 +171,41 @@ test('its page leads to the Grafana host with the same name', async () => {
   await press('Proxmox VE'); await press('host-a'); await until('Open host-a'); await press('Open host-a'); await until('root disk')
   await press('Back'); await press('Back'); await press('Back')
 })
-test('a token that may only look gets no buttons, except where it may act', async () => {
-  proxmox.setViewOnly(true); await press('Proxmox VE'); await press('host-b'); await until('View only')
-  for (const action of ['Reboot', 'Shut down', 'Force stop']) expect(() => button(action)).toThrow()
-  await press('Back'); await press('host-a'); await until('Reboot'); button('Reboot')
-  proxmox.setViewOnly(false); await press('Back'); await press('Back')
+test('fleet shows every machine: a way to the buttons, and those Grafana does not know', async () => {
+  await until('more in proxmox ve'); button('work-vm')
+  await press('Controls for host-a'); await until('hardware'); button('Reboot'); button('Force stop')
+  for (const text of ['Network', 'before-upgrade', '64GB on local-lvm', 'vlan 20']) expect(texts().toLowerCase()).toContain(text.toLowerCase())
+  expect(texts()).not.toContain('cdrom'); await press('Back'); await until('average cpu')
+})
+test('fleet search finds machines only Proxmox knows', async () => {
+  await type('Search machines', 'work'); await settle(); button('work-vm'); expect(texts()).not.toContain('No machine is called'); expect(() => button('host-a')).toThrow()
+  await type('Search machines', 'nothing'); await settle(); expect(texts()).toContain('No machine is called'); await type('Search machines', ''); await settle()
+})
+test('the server itself shows what runs on it, and has no buttons of its own', async () => {
+  await press('node-a'); await until('root disk'); button('work-vm'); button('host-core'); expect(() => button('Reboot')).toThrow(); expect(texts()).toContain('looks like a Proxmox VE server')
+  await press('work-vm'); await until('hardware'); await press('Back'); await press('Back')
+})
+test('a token that may only look: locked buttons that say how to unlock them, and nothing is sent', async () => {
+  const before = proxmox.log.filter((l) => l.method === 'POST').length
+  proxmox.setViewOnly(true); await press('host-b'); await until('Locked.')
+  for (const action of ['Reboot', 'Shut down', 'Force stop']) button(`${action}, locked`)
+  await press('Reboot, locked'); await until('pveum acl modify /vms/101 '); expect(texts()).not.toContain(FAKE_TOKEN_SECRET)
+  await press('Copy commands'); expect(phone.copied).toContain(`--tokens '${FAKE_TOKEN_ID}'`)
+  // Allowed on the other side: the open page notices, and the buttons work.
+  proxmox.setViewOnly(false); await act(async () => { store.setRefreshSeconds(10); store.setRefreshSeconds(30) }); await until('unlocked.')
+  await press('Back to the machine'); await until('Force stop'); await settle(200); await press('Reboot'); await until('hold to reboot')
+  expect(proxmox.log.filter((l) => l.method === 'POST').length).toBe(before); await press('Back'); await press('Back')
+})
+test('one unlocked machine among locked ones works', async () => {
+  proxmox.setViewOnly(true); await press('Controls for host-a'); await until('hardware'); await settle(200); await press('Reboot'); await until('hold to reboot')
+  // Settings still offers the way to the others.
+  await press('Back'); await press('Back'); await press('settings'); await press('Proxmox VE'); await until('1 of 7')
+  await press('Reboot, stop and start'); await until('6 of your 7 machines'); await until('pveum acl modify /vms ')
+  proxmox.setViewOnly(false); await press('Back'); await press('Back'); await press('Back'); await settle(200)
+})
+test('a new token shows its own rights at once, not those of the old one', async () => {
+  proxmox.setViewOnly(true); await press('settings'); await press('Proxmox VE'); await until('of 7')
+  proxmox.setViewOnly(false); await press('Save'); await until('unlocked'); await press('Back'); await press('Back')
 })
 test('a failed task says so', async () => {
   await act_('host-stuck', 'Shut down'); await press('hold to shut down'); await until('it failed.', 8000)

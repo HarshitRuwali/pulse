@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { View } from 'nitro-ui-renderer'
-import { matchResource } from '../extensions/match'
-import type { Extension, ExtensionSession, Resource, ResourceAction } from '../extensions/types'
+import { isSameName, matchResource } from '../extensions/match'
+import type { Extension, ExtensionSession, Resource, ResourceAction, Unlock } from '../extensions/types'
 import { ActivityBoard, activityKey } from '../state/activity'
 import type { Outcome } from '../state/follow'
-import { extensionById } from '../extensions/registry'
+import { format } from '../core/units'
+import { extensionById, extensions } from '../extensions/registry'
 import { kit, store } from '../state/device'
-import { useAppState, useLoad } from '../state/hooks'
-import { HoldButton, TextButton } from '../ui/press'
-import { Card, Divider, Field, Loading, Notice, Page, Row, Section } from '../ui/parts'
+import { useAppState, useLoad, type Loaded } from '../state/hooks'
+import { rgba } from '../theme/themes'
+import { HoldButton, Press, TextButton } from '../ui/press'
+import { Card, Divider, Empty, Field, Icon, Loading, Notice, Page, Row, Section, type SymbolName } from '../ui/parts'
 import { Body, Display, Figure } from '../ui/text'
 import { useTheme } from '../ui/theme'
 import { useNav } from './routes'
@@ -38,16 +40,48 @@ function useActivity(key: string) {
   return useSyncExternalStore(board.subscribe, () => board.getState()[key])
 }
 
+const revisions = new WeakMap<object, number>()
+let revision = 0
+/** A new number each time its settings are saved, also when only the secret changed. */
+export function useSaves(id: string): number | undefined {
+  const values = useAppState((s) => s.extensions[id]?.values)
+  if (!values) return undefined
+  if (!revisions.has(values)) revisions.set(values, ++revision)
+  return revisions.get(values)
+}
+
 /** The machines, with the session they came from: an action must go back to the same place. */
 export function useResources(id: string) {
-  // Keyed by address too: after a change of server the old guests must not show.
-  const isOn = useAppState((s) => s.extensions[id] !== undefined)
-  const address = useAppState((s) => s.extensions[id]?.values['baseURL'])
-  return useLoad(isOn ? `resources:${id}:${address ?? ''}` : undefined, async (_api, signal) => {
+  // What another server or another token showed must not stay.
+  const saves = useSaves(id)
+  return useLoad(saves === undefined ? undefined : `resources:${id}:${saves}`, async (_api, signal) => {
     const session = store.session(id)
     if (!session) throw new Error('Its settings no longer work. Open Settings and connect it again.')
     return { session, list: await session.resources(signal) }
   })
+}
+
+export interface Control { extension: Extension; links: Record<string, string>; resources: Loaded<{ session: ExtensionSession; list: Resource[] }> }
+
+const controlling = extensions.filter((e) => e.provides === 'controls')
+
+/** Everything that is switched on and can act, read once for a whole screen. */
+export function useControls(): Control[] {
+  const enabled = useAppState((s) => s.extensions)
+  // The extensions are fixed when the app is built, so these hooks always run in the same order.
+  const loaded = controlling.map((extension) => ({ extension, resources: useResources(extension.id) }))
+  return loaded.flatMap(({ extension, resources }) => {
+    const links = enabled[extension.id]?.links
+    return links ? [{ extension, links, resources }] : []
+  })
+}
+
+/** This kind names the host it lives on, so there is nothing to match or choose. */
+export const isHosted = ({ resources }: Control): boolean => resources.data?.list.some((r) => r.host !== undefined) ?? false
+
+/** The one machine that a Grafana host is, if that is certain. */
+export function machineOf(control: Control, host: string): Resource | undefined {
+  return control.resources.data && !isHosted(control) ? matchResource(host, control.resources.data.list, control.links) : undefined
 }
 
 export function useStatusColor() {
@@ -55,8 +89,12 @@ export function useStatusColor() {
   return (resource: Resource) => ({ running: p.green, stopped: p.red, paused: p.yellow, unknown: p.faint })[resource.status]
 }
 
+const ICONS: Record<string, SymbolName> = {
+  start: 'play.fill', resume: 'playpause.fill', reboot: 'arrow.clockwise', restart: 'arrow.clockwise', shutdown: 'power', stop: 'bolt.fill',
+}
+
 /** A machine's status, its running action, and what can be done to it. The only way to an action page. */
-export function ResourceRows({ extensionId, session, resource, isFresh, onFinished }: {
+export function ControlPanel({ extensionId, session, resource, isFresh, onFinished }: {
   extensionId: string; session: ExtensionSession; resource: Resource
   /** False when the last reading failed: acting on an old one could stop what was just started. */
   isFresh: boolean
@@ -71,10 +109,12 @@ export function ResourceRows({ extensionId, session, resource, isFresh, onFinish
   const outcome = activity?.outcome?.kind
   // Its status is only right again once the action has ended.
   useEffect(() => { if (outcome) onFinished() }, [outcome])
-  const note = resource.isViewOnly ? 'View only: this token may not change it' : resource.isProtected ? 'Protected: actions need its name typed' : undefined
+  const isLocked = resource.isViewOnly
+  const actions = isFresh && !isBusy ? session.actions(resource) : []
+  const unlock = () => { nav.push('Unlock', { extensionId, id: resource.id, name: resource.name }) }
   return (
-    <View>
-      <Row title={resource.name} dot={color(resource)} value={resource.status} {...(note ? { subtitle: note } : {})} />
+    <Card padding={0}>
+      <Row title={resource.name} dot={color(resource)} subtitle={resource.detail} value={resource.status} />
       {activity ? (
         <View>
           <Divider />
@@ -83,61 +123,160 @@ export function ResourceRows({ extensionId, session, resource, isFresh, onFinish
             {...(activity.outcome && activity.outcome.kind !== 'succeeded' ? { subtitle: activity.outcome.message } : {})} />
         </View>
       ) : undefined}
-      {isFresh && !isBusy ? session.actions(resource).map((action) => (
-        <View key={action.id}>
-          <Divider />
-          <Row title={action.title} valueColor={p.faint}
-            {...(action.risk === 'normal' ? {} : { value: action.risk === 'destructive' ? 'can lose data' : 'interrupts it' })}
-            onPress={() => { nav.push('Action', { extensionId, session, resource, action }) }} />
+      {actions.length > 0 ? (
+        <View layout={{ gap: 10, padding: 10, paddingTop: 2 }}>
+          <View layout={{ flexDirection: 'row', gap: 8 }}>
+            {actions.map((action) => {
+              const tone = isLocked ? p.faint : action.risk === 'normal' ? p.green : action.risk === 'disruptive' ? p.orange : p.red
+              return (
+                <Press key={action.id} label={isLocked ? `${action.title}, locked` : action.title}
+                  hint={isLocked ? 'Shows how to unlock it' : 'Nothing happens until you confirm'}
+                  onPress={() => { if (isLocked) unlock(); else nav.push('Action', { extensionId, session, resource, action }) }}
+                  layout={{ flex: 1, minHeight: 68, paddingVertical: 10, paddingHorizontal: 4, gap: 7, alignItems: 'center', justifyContent: 'center' }}
+                  style={{ background: rgba(tone, 0.14), cornerRadius: 12 }}>
+                  <Icon name={isLocked ? 'lock.fill' : ICONS[action.id] ?? 'bolt.fill'} size={18} color={tone} />
+                  <Body size={12.5} weight="semibold" align="center" lines={2} tone={isLocked ? 'dim' : 'text'}>{action.title}</Body>
+                </Press>
+              )
+            })}
+          </View>
+          {isLocked && session.unlock ? (
+            <View layout={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 4 }}>
+              <Body size={12.5} tone="dim" layout={{ flex: 1, flexShrink: 1 }}>Locked. The token may look at this machine but not act on it.</Body>
+              <TextButton title="Unlock" onPress={unlock} />
+            </View>
+          ) : resource.isProtected ? <Body size={12.5} tone="dim" layout={{ marginLeft: 4 }}>Protected: actions need its name typed.</Body> : undefined}
         </View>
-      )) : undefined}
-    </View>
+      ) : undefined}
+    </Card>
   )
 }
 
-/** The part of a host's page where an extension can act on it. */
-export function HostControls({ extension, host }: { extension: Extension; host: string }) {
+/** What runs on this host because it is their server. Two hosts with the server's name mean nobody knows which. */
+function carriedBy(control: Control, host: string, hosts: readonly string[]): Resource[] {
+  if (Object.prototype.hasOwnProperty.call(control.links, host) || machineOf(control, host)) return []
+  return (control.resources.data?.list ?? []).filter(({ node }) => node !== undefined && isSameName(node, host) && hosts.filter((h) => isSameName(node, h)).length === 1)
+}
+
+/** On a host's page: what can be done to the machine it is, first of all. */
+export function HostControls({ control, host, hosts }: { control: Control; host: string; hosts: readonly string[] }) {
   const nav = useNav()
-  const links = useAppState((s) => s.extensions[extension.id]?.links)
-  const resources = useResources(extension.id)
-  const resource = resources.data && links ? matchResource(host, resources.data.list, links) : undefined
-  const color = useStatusColor()
-  const hosted = resources.data?.list.filter((r) => r.host === host) ?? []
-  // This kind lives on hosts by its own account, so there is nothing to match or choose.
-  if (resources.data?.list.some((r) => r.host !== undefined)) {
-    if (hosted.length === 0) return undefined
-    return (
-      <Section title={extension.name} detail={String(hosted.length)}>
-        {resources.error ? <Notice message={resources.error.message} onRetry={resources.reload} /> : undefined}
-        <Card padding={0}>
-          {hosted.map((r, i) => (
-            <View key={r.id}>
-              {i > 0 ? <Divider /> : undefined}
-              <Row title={r.name} dot={color(r)} subtitle={[r.detail, r.isProtected ? 'protected' : undefined].filter(Boolean).join(' · ')}
-                onPress={() => { nav.push('Resource', { extensionId: extension.id, id: r.id, name: r.name }) }} />
-            </View>
-          ))}
-        </Card>
-      </Section>
-    )
-  }
+  const { extension, resources } = control
+  const resource = machineOf(control, host)
+  const list = resources.data?.list ?? []
+  const onIt = isHosted(control) ? list.filter((r) => r.host === host) : carriedBy(control, host, hosts)
+  if (resources.data && !resource && onIt.length === 0) return resources.error ? <Notice message={resources.error.message} onRetry={resources.reload} /> : undefined
   return (
-    <Section title={extension.name} {...(resource ? { detail: resource.detail } : {})}>
+    <Section title={extension.name} detail={resource?.detail ?? (onIt.length > 0 ? String(onIt.length) : '')}>
       {resources.error ? <Notice message={resources.error.message} onRetry={resources.reload} /> : undefined}
       {!resources.data && !resources.error ? <Loading what="controls" /> : undefined}
-      {resources.data ? (
+      {resource && resources.data ? (
+        <ControlPanel extensionId={extension.id} session={resources.data.session} resource={resource} isFresh={!resources.error} onFinished={resources.reload} />
+      ) : undefined}
+      {resource && resources.data?.session.inspect ? (
         <Card padding={0}>
-          {resource ? (
-            <ResourceRows extensionId={extension.id} session={resources.data.session} resource={resource}
-              isFresh={!resources.error} onFinished={resources.reload} />
-          ) : (
-            <Row title={links?.[host] === '' ? 'Not linked' : 'No match'} subtitle={`No single ${extension.name} machine is called ${host}. Choose one yourself.`} />
-          )}
-          <Divider />
-          <Row title={resource ? 'Wrong machine?' : 'Choose machine'} onPress={() => { nav.push('Link', { extensionId: extension.id, host }) }} />
+          <Row title="Hardware, disks and snapshots" onPress={() => { nav.push('Resource', { extensionId: extension.id, id: resource.id, name: resource.name }) }} />
         </Card>
       ) : undefined}
+      {onIt.length > 0 ? <ResourceList extensionId={extension.id} list={onIt} /> : undefined}
     </Section>
+  )
+}
+
+/** On a host's page, last: corrects which machine it is. */
+export function HostLink({ control, host, hosts }: { control: Control; host: string; hosts: readonly string[] }) {
+  const nav = useNav()
+  const { extension, resources, links } = control
+  if (!resources.data || isHosted(control)) return undefined
+  const resource = machineOf(control, host)
+  return (
+    <Card padding={0}>
+      <Row title={resource ? 'Wrong machine?' : 'Choose machine'}
+        subtitle={resource ? `Linked to ${resource.name}, ${resource.detail}` : links[host] === '' ? `Not linked to ${extension.name}`
+          : carriedBy(control, host, hosts).length > 0 ? `This looks like a ${extension.name} server. If not, choose what it is.` : `No single ${extension.name} machine is called ${host}`}
+        onPress={() => { nav.push('Link', { extensionId: extension.id, host }) }} />
+    </Card>
+  )
+}
+
+/** Machines as rows. Each opens its own page, with its buttons on top. */
+export function ResourceList({ extensionId, list }: { extensionId: string; list: Resource[] }) {
+  const nav = useNav()
+  const color = useStatusColor()
+  return (
+    <Card padding={0}>
+      {list.map((r, i) => (
+        <View key={r.id}>
+          {i > 0 ? <Divider /> : undefined}
+          <Row title={r.name} dot={color(r)} subtitle={[r.detail, r.isProtected ? 'protected' : undefined].filter(Boolean).join(' · ')}
+            value={r.usage ? `${format(r.usage.cpuPercent, 'percent', 0)} cpu` : ''}
+            onPress={() => { nav.push('Resource', { extensionId, id: r.id, name: r.name }) }} />
+        </View>
+      ))}
+    </Card>
+  )
+}
+
+/** Why the buttons are locked, and exactly what opens them. Watches for the change. */
+export function UnlockPage({ route }: { route: { params: { extensionId: string; id?: string; name?: string } } }) {
+  const nav = useNav()
+  const { extensionId, id, name } = route.params
+  const resources = useResources(extensionId)
+  const list = resources.data?.list ?? []
+  const resource = id === undefined ? undefined : list.find((r) => r.id === id && r.name === name)
+  const isGone = id !== undefined && resources.data !== undefined && !resource
+  const locked = list.filter((r) => r.isViewOnly).length
+  const isOpen = id === undefined ? list.length > 0 && locked === 0 : resource !== undefined && !resource.isViewOnly
+  const how = resources.data?.session.unlock?.(resource)
+  const product = extensionById(extensionId)?.name ?? extensionId
+  return (
+    <Page title="unlock" onBack={() => { nav.goBack() }}>
+      {resources.error ? <Notice message={resources.error.message} onRetry={resources.reload} /> : undefined}
+      {!resources.data && !resources.error ? <Loading what="permissions" /> : undefined}
+      {isGone ? <Empty title="it is gone" message="This machine was removed, renamed or moved. Go back and open it again from the list." /> : isOpen ? (
+        <Card gap={8}>
+          <Display size={20} tone="green">unlocked.</Display>
+          <Body tone="dim">{name === undefined ? 'Open Fleet and tap a machine. Its buttons are at the top.' : `You can act on ${name} now.`}</Body>
+          <TextButton title={name === undefined ? 'Back' : 'Back to the machine'} onPress={() => { nav.goBack() }} />
+        </Card>
+      ) : how ? (
+        <View layout={{ gap: 18 }}>
+          <Card gap={8}>
+            <Body>{`${product} decides what this phone may do. ${resource ? `Its token may look at ${resource.name}, but not start, reboot or stop it.` : `Its token may only look at ${locked === list.length ? 'your machines' : `${locked} of your ${list.length} machines`}, not start, reboot or stop them.`}`}</Body>
+            <Body tone="dim" size={13}>{`${how.where} This page notices by itself when it worked.`}</Body>
+          </Card>
+          {how.commands.map((c) => <Command key={c.title} {...c} />)}
+          <Body size={12.5} tone="faint" layout={{ marginLeft: 4 }}>{how.note}</Body>
+        </View>
+      ) : undefined}
+    </Page>
+  )
+}
+
+function Command({ title, text, also }: Unlock['commands'][number]) {
+  return (
+    <Section title={title}>
+      <Card gap={4}>
+        <Copyable text={text} title="Copy commands" />
+        {also ? (
+          <View layout={{ gap: 6, paddingTop: 6 }}>
+            <Body size={12.5} tone="orange">{also.when}</Body>
+            <Copyable text={also.text} title="Copy this one" />
+          </View>
+        ) : undefined}
+      </Card>
+    </Section>
+  )
+}
+
+function Copyable({ text, title }: { text: string; title: string }) {
+  const [isCopied, setCopied] = useState(false)
+  return (
+    <View layout={{ gap: 4 }}>
+      {/* The font joins two dashes into one sign that hides the space before it, so they are kept apart on screen. */}
+      <Figure size={11.5} lines={0}>{text.replaceAll('--', '-\u200c-')}</Figure>
+      <TextButton title={isCopied ? 'Copied' : title} onPress={() => { kit.copy(text); kit.announce('Copied'); setCopied(true) }} />
+    </View>
   )
 }
 
@@ -206,7 +345,7 @@ export function ActionPage({ route }: { route: { params: ActionParams } }) {
   }
 
   const go = async () => {
-    if (isBusy.current || !isNamed || !isHere.current) return
+    if (isBusy.current || !isNamed || !isHere.current || resource.isViewOnly) return
     isBusy.current = true
     setProblem(undefined)
     setStage({ kind: 'checking' })

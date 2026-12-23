@@ -31,6 +31,15 @@ export function matchResource(
   }))
 }
 
+/** Whether two names mean the same machine, by the same rules. */
+export function isSameName(a: string, b: string): boolean {
+  const [x, y] = [normal(a), normal(b)]
+  if (x === '' || y === '') return false
+  if (x === y) return true
+  const label = firstLabel(x)
+  return (!x.includes('.') || !y.includes('.')) && label !== undefined && label === firstLabel(y)
+}
+
 function only(found: Resource[]): Resource | undefined {
   return found.length === 1 ? found[0] : undefined
 }

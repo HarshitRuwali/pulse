@@ -12,6 +12,8 @@ const machines = (): Machine[] => [
   { name: 'host-c', cpu: 0, mem: 0, disk: 0, days: 0, cores: 4, up: false },
   { name: 'host-core', cpu: 22, mem: 47, disk: 18, heat: 47, days: 61, cores: 4, up: true },
   { name: 'host-paused', cpu: 4, mem: 21, disk: 33, days: 3, cores: 2, up: true },
+  // The server that carries the others in the example Proxmox.
+  { name: 'node-a', cpu: 26, mem: 58, disk: 36, heat: 49, days: 61, cores: 32, up: true },
   { name: 'host-stuck', cpu: 81, mem: 93, disk: 67, heat: 71, days: 9, cores: 16, up: true },
 ]
 

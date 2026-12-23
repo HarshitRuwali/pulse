@@ -13,6 +13,7 @@ import { Card, Divider, Field, Icon, Loading, Notice, Page, Row, Section, Segmen
 import { Body, Display } from '../ui/text'
 import { useTheme } from '../ui/theme'
 import { explain } from './errors'
+import { useResources } from './Controls'
 import { useNav } from './routes'
 
 /** First launch, and "Change connection" in Settings. */
@@ -260,9 +261,10 @@ export function ExtensionPage({ route }: { route: { params: { id: string } } }) 
         setMessage({ text: `Connected to ${summary}. Open an alert to ask it.`, isError: false })
         return
       }
-      const count = (await store.session(extension.id)?.resources())?.length ?? 0
+      const machines = (await store.session(extension.id)?.resources()) ?? []
+      const count = machines.length
       setMessage(count > 0
-        ? { text: extension.fields.some((f) => f.isList) ? `Connected: ${summary}` : `Connected to ${summary}, ${count} machines`, isError: false }
+        ? { text: extension.fields.some((f) => f.isList) ? `Connected: ${summary}` : `Connected to ${summary}, ${count} machines. ${machines.every((m) => m.isViewOnly) ? 'The token may look at them, but not act yet.' : 'Open Fleet and tap one: its buttons are at the top.'}`, isError: false }
         : { text: `Connected to ${summary}, but the token can see no machines. Check its permissions.`, isError: true })
     } catch (error) {
       if (!isAbort(error)) setMessage({ text: error instanceof Error ? error.message : String(error), isError: true })
@@ -278,6 +280,7 @@ export function ExtensionPage({ route }: { route: { params: { id: string } } }) 
           <Body layout={{ flex: 1, flexShrink: 1 }} tone="dim">{extension.summary}</Body>
         </View>
       </Card>
+      {config && extension.provides === 'controls' ? <Access id={extension.id} /> : undefined}
       {extension.fields.filter((f) => f.isList).map((field) => {
         const entries = store.listEntries(extension.id, field.key)
         return entries.length > 0 ? (
@@ -308,12 +311,34 @@ export function ExtensionPage({ route }: { route: { params: { id: string } } }) 
       })}
       <Button title={config ? 'Save' : 'Connect'} isPrimary isBusy={isBusy} onPress={() => { void save() }} />
       {message ? (message.isError ? <Notice tone="red" message={message.text} /> : <Body tone="green" align="center">{message.text}</Body>) : undefined}
-      {config && extension.provides === 'controls' ? <Button title={extension.fields.some((f) => f.isList) ? 'Show everything' : 'Show its machines'} onPress={() => { nav.push('Resources', { extensionId: extension.id }) }} /> : undefined}
       {config ? (
         <View layout={{ alignItems: 'center' }}>
           <TextButton title={extension.fields.some((f) => f.isList) ? 'Turn off and remove all keys' : 'Turn off and remove its token'} tone="red" onPress={() => { store.removeExtension(extension.id); nav.goBack() }} />
         </View>
       ) : undefined}
     </Page>
+  )
+}
+
+/** What a connected extension is good for right now, and the way there. */
+function Access({ id }: { id: string }) {
+  const nav = useNav()
+  const { p } = useTheme()
+  const resources = useResources(id)
+  const list = resources.data?.list
+  const open = list?.filter((r) => !r.isViewOnly).length ?? 0
+  if (resources.error) return <Notice message={resources.error.message} onRetry={resources.reload} />
+  return (
+    <Card padding={0}>
+      <Row title={list && list.some((r) => r.host !== undefined) ? 'Show everything' : 'Show its machines'} value={list ? String(list.length) : ''} onPress={() => { nav.push('Resources', { extensionId: id }) }} />
+      {list && list.length > 0 && resources.data?.session.unlock ? (
+        <View>
+          <Divider />
+          {open === list.length
+            ? <Row title="Reboot, stop and start" value="unlocked" valueColor={p.green} />
+            : <Row title="Reboot, stop and start" value={open === 0 ? 'locked' : `${open} of ${list.length}`} valueColor={p.orange} subtitle="See how to unlock them" onPress={() => { nav.push('Unlock', { extensionId: id }) }} />}
+        </View>
+      ) : undefined}
+    </Card>
   )
 }

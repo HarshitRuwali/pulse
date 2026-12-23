@@ -4,7 +4,6 @@ import { hostCharts, hostSelector, type HostChart } from '../core/hostCharts'
 import { rangeSeconds, rangeStep, TIME_RANGES, type TimeRange } from '../core/timeRange'
 import type { HostSummary, Series } from '../core/types'
 import { format } from '../core/units'
-import { extensions } from '../extensions/registry'
 import { store } from '../state/device'
 import { useAppState, useLoad } from '../state/hooks'
 import { ageNote, useAlerts, useHosts } from '../state/queries'
@@ -15,7 +14,7 @@ import { Body, Display, Figure } from '../ui/text'
 import { useTheme } from '../ui/theme'
 import { VitalsCard } from '../ui/vitals'
 import { AlertRows } from './Alerts'
-import { HostControls } from './Controls'
+import { HostControls, HostLink, isHosted, useControls } from './Controls'
 import { explain } from './errors'
 import { useNav } from './routes'
 
@@ -25,14 +24,16 @@ export function Host({ route }: { route: { params: { name: string } } }) {
   const { p } = useTheme()
   const [range, setRange] = useState<TimeRange>('1h')
   const settings = useAppState((s) => s.settings)
-  const enabled = useAppState((s) => s.extensions)
+  const controls = useControls()
   const isFavourite = useAppState((s) => s.favourites.hosts.includes(name))
   const label = settings?.hostLabel ?? 'host'
   const selector = hostSelector(label, name)
 
   const hosts = useHosts()
   const alerts = useAlerts()
-  const host = hosts.data ? store.withKnownHosts(hosts.data.fetched, hosts.data.source).find((h) => h.name === name) : undefined
+  const known = hosts.data ? store.withKnownHosts(hosts.data.fetched, hosts.data.source) : []
+  const host = known.find((h) => h.name === name)
+  const names = known.map((h) => h.name)
   const mine = alerts.data?.filter((a) => a.labels[label] === name && a.state !== 'normal') ?? []
 
   return (
@@ -41,9 +42,10 @@ export function Host({ route }: { route: { params: { name: string } } }) {
       {hosts.error ? <Notice message={explain(hosts.error) + ageNote(hosts)} onRetry={hosts.reload} /> : undefined}
       {!hosts.error && hosts.isSaved ? <Notice message={`Checking now.${ageNote(hosts)}`} /> : undefined}
       {!hosts.data && !hosts.error ? <Loading what="machine" /> : undefined}
+      {controls.filter((c) => !isHosted(c)).map((c) => <HostControls key={c.extension.id} control={c} host={name} hosts={names} />)}
       {hosts.data ? <Vitals host={host} /> : undefined}
       {mine.length > 0 ? <Section title="alerts" detail={String(mine.length)}><AlertRows alerts={mine} onHost /></Section> : undefined}
-      {extensions.filter((e) => e.provides === 'controls' && enabled[e.id]).map((e) => <HostControls key={e.id} extension={e} host={name} />)}
+      {controls.filter(isHosted).map((c) => <HostControls key={c.extension.id} control={c} host={name} hosts={names} />)}
       <Segmented isWide value={range} onChange={setRange} options={TIME_RANGES.map((id) => ({ id, title: id }))} />
       {hostCharts(selector, rangeStep(range)).map((chart) => (
         <HostPlot key={chart.title} chart={chart} host={name} range={range} />
@@ -61,6 +63,7 @@ export function Host({ route }: { route: { params: { name: string } } }) {
           </Card>
         </Section>
       ) : undefined}
+      {controls.map((c) => <HostLink key={c.extension.id} control={c} host={name} hosts={names} />)}
     </Page>
   )
 }

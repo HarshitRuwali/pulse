@@ -1,40 +1,57 @@
 import { useState } from 'react'
 import { View } from 'nitro-ui-renderer'
+import { clock } from '../core/clock'
 import { sortByName } from '../core/compare'
 import { format } from '../core/units'
 import { matchResource } from '../extensions/match'
 import { extensionById } from '../extensions/registry'
 import type { Resource } from '../extensions/types'
-import { useAppState } from '../state/hooks'
+import { store } from '../state/device'
+import { useAppState, useLoad } from '../state/hooks'
 import { useHosts } from '../state/queries'
+import { Plot } from '../ui/charts'
 import { Button } from '../ui/press'
 import { Card, Divider, Empty, Field, Loading, Notice, Page, Row, Section } from '../ui/parts'
-import { Body } from '../ui/text'
+import { Body, Figure } from '../ui/text'
 import { useTheme } from '../ui/theme'
 import { VitalsCard } from '../ui/vitals'
-import { ResourceRows, useResources, useStatusColor } from './Controls'
+import { ControlPanel, isHosted, machineOf, ResourceList, useResources, useSaves, type Control } from './Controls'
 import { useNav } from './routes'
 
-/** On Fleet: the way to everything an extension can act on, including machines Grafana does not know. */
-export function ExtensionRow({ id }: { id: string }) {
+/** On Fleet: the way to everything an extension can act on. */
+export function ExtensionRow({ control }: { control: Control }) {
   const nav = useNav()
   const { p } = useTheme()
-  const resources = useResources(id)
+  const { extension, resources } = control
   const list = resources.data?.list
   const running = list?.filter((r) => r.status === 'running').length ?? 0
   const value = resources.error ? 'can’t reach it' : list ? `${running} running · ${list.length - running} off` : 'reading...'
+  const isLocked = list !== undefined && list.length > 0 && list.every((r) => r.isViewOnly)
   return (
     <Card padding={0}>
-      <Row title={extensionById(id)?.name ?? id} value={value} {...(resources.error ? { valueColor: p.orange } : {})}
-        onPress={() => { nav.push('Resources', { extensionId: id }) }} />
+      <Row title={extension.name} value={value} {...(resources.error ? { valueColor: p.orange } : {})}
+        onPress={() => { nav.push('Resources', { extensionId: extension.id }) }} />
+      {isLocked && resources.data?.session.unlock ? (
+        <View>
+          <Divider />
+          <Row title="Reboot, stop and start are locked" subtitle="The token may only look. See how to unlock them." dot={p.orange}
+            onPress={() => { nav.push('Unlock', { extensionId: extension.id }) }} />
+        </View>
+      ) : undefined}
     </Card>
   )
+}
+
+/** Machines that no Grafana host is matched to. With them, Fleet shows every machine there is. */
+export function unmeasured(control: Control, hosts: readonly string[], search: string): Resource[] {
+  if (!control.resources.data || isHosted(control)) return []
+  const known = new Set(hosts.map((host) => machineOf(control, host)?.id))
+  return sortByName(control.resources.data.list.filter((r) => !known.has(r.id) && `${r.name} ${r.detail}`.toLowerCase().includes(search)))
 }
 
 export function ResourcesPage({ route }: { route: { params: { extensionId: string } } }) {
   const nav = useNav()
   const { extensionId } = route.params
-  const color = useStatusColor()
   const resources = useResources(extensionId)
   const [search, setSearch] = useState('')
   const wanted = search.trim().toLowerCase()
@@ -58,16 +75,7 @@ export function ResourcesPage({ route }: { route: { params: { extensionId: strin
       ) : undefined}
       {groups.filter(([, list]) => list.length > 0).map(([title, list]) => (
         <Section key={title} title={title} detail={String(list.length)}>
-          <Card padding={0}>
-            {list.map((r, i) => (
-              <View key={r.id}>
-                {i > 0 ? <Divider /> : undefined}
-                <Row title={r.name} dot={color(r)} subtitle={[r.detail, r.isProtected ? 'protected' : undefined].filter(Boolean).join(' · ')}
-                  value={r.usage ? `${format(r.usage.cpuPercent, 'percent', 0)} cpu` : ''}
-                  onPress={() => { nav.push('Resource', { extensionId, id: r.id, name: r.name }) }} />
-              </View>
-            ))}
-          </Card>
+          <ResourceList extensionId={extensionId} list={list} />
         </Section>
       ))}
     </Page>
@@ -78,7 +86,6 @@ export function ResourcesPage({ route }: { route: { params: { extensionId: strin
 export function ResourcePage({ route }: { route: { params: { extensionId: string; id: string; name: string } } }) {
   const nav = useNav()
   const { extensionId, id, name } = route.params
-  const extension = extensionById(extensionId)
   const links = useAppState((s) => s.extensions[extensionId]?.links)
   const resources = useResources(extensionId)
   const hosts = useHosts()
@@ -93,21 +100,71 @@ export function ResourcePage({ route }: { route: { params: { extensionId: string
       {resources.error ? <Notice message={resources.error.message} onRetry={resources.reload} /> : undefined}
       {!resources.data && !resources.error ? <Loading what="machine" /> : undefined}
       {resources.data && !resource ? <Empty title="it is gone" message="This machine was removed, renamed or moved. Go back and open it again from the list." /> : undefined}
+      {resource && resources.data ? (
+        <ControlPanel extensionId={extensionId} session={resources.data.session} resource={resource}
+          isFresh={!resources.error} onFinished={resources.reload} />
+      ) : undefined}
       {resource?.usage ? (
         <VitalsCard meters={[['cpu', resource.usage.cpuPercent], ['memory', resource.usage.memoryPercent]]}
           facts={[['up', format(resource.usage.uptimeSeconds, 'dtdurations', 0)], ['cores', String(resource.usage.cores)]]} />
       ) : undefined}
-      {resource && extension && resources.data ? (
-        <Section title={extension.name} detail={resource.detail}>
-          <Card padding={0}>
-            <ResourceRows extensionId={extensionId} session={resources.data.session} resource={resource}
-              isFresh={!resources.error} onFinished={resources.reload} />
+      {resource && resources.data?.session.inspect ? <Details extensionId={extensionId} resource={resource} /> : undefined}
+      {resource && resource.tags.length > 0 ? <Section title="tags"><Card><Body size={13} tone="dim">{resource.tags.join(' · ')}</Body></Card></Section> : undefined}
+      {host ? <Button title={`Open ${host.name} in Grafana data`} onPress={() => { nav.push('Host', { name: host.name }) }} /> : undefined}
+      {resource && hosts.data && !host && resource.host === undefined ? <Body size={12.5} tone="faint" align="center">No Grafana host is matched to this machine. If there is one, open it on Fleet and tap Choose machine.</Body> : undefined}
+    </Page>
+  )
+}
+
+/** What the other system knows about it: the last hour, its hardware and its snapshots. */
+function Details({ extensionId, resource }: { extensionId: string; resource: Resource }) {
+  const saves = useSaves(extensionId)
+  const found = useLoad(saves === undefined ? undefined : `inspect:${extensionId}:${saves}:${resource.id}`, async (_api, signal) => {
+    const session = store.session(extensionId)
+    if (!session?.inspect) throw new Error('Its settings no longer work. Open Settings and connect it again.')
+    return session.inspect(resource, signal)
+  })
+  const { from = 0, to = 0, charts = [], facts = [], snapshots = [], problems = [] } = found.data ?? {}
+  return (
+    <View layout={{ gap: 18 }}>
+      {found.error ? <Notice message={found.error.message} onRetry={found.reload} /> : undefined}
+      {!found.data && !found.error ? <Loading what="details" /> : undefined}
+      {problems.length > 0 ? <Notice message={problems.join(' ')} onRetry={found.reload} /> : undefined}
+      {charts.map(({ title, unit, series }) => {
+        // A guest that went off keeps its last value, which is not its value now.
+        const last = resource.status === 'running' ? series[0]?.points.at(-1)?.value : undefined
+        return (
+          <Section key={title} title={title} {...(last === undefined ? {} : { detail: format(last, unit) })}>
+            <Card>
+              <Plot series={series} unit={unit} label={title} from={from} to={to} {...(unit === 'percent' ? { min: 0, max: 100 } : {})} />
+            </Card>
+          </Section>
+        )
+      })}
+      {facts.length > 0 ? (
+        <Section title="hardware">
+          <Card gap={8}>
+            {facts.map(([name, value]) => (
+              <View key={name} layout={{ flexDirection: 'row', gap: 12 }}>
+                <Body size={12.5} tone="faint" layout={{ flex: 1 }}>{name}</Body>
+                <Figure size={11.5} tone="dim" align="end" lines={2} layout={{ flexShrink: 1 }}>{value}</Figure>
+              </View>
+            ))}
           </Card>
         </Section>
       ) : undefined}
-      {resource && resource.tags.length > 0 ? <Section title="tags"><Card><Body size={13} tone="dim">{resource.tags.join(' · ')}</Body></Card></Section> : undefined}
-      {host ? <Button title={`Open ${host.name} in Grafana data`} onPress={() => { nav.push('Host', { name: host.name }) }} /> : undefined}
-      {resource && hosts.data && !host && resource.host === undefined ? <Body size={12.5} tone="faint" align="center">Grafana has no metrics for this machine.</Body> : undefined}
-    </Page>
+      {snapshots.length > 0 ? (
+        <Section title="snapshots" detail={String(snapshots.length)}>
+          <Card padding={0}>
+            {snapshots.map((s, i) => (
+              <View key={s.name}>
+                {i > 0 ? <Divider /> : undefined}
+                <Row title={s.name} value={s.at === undefined ? '' : clock(s.at, Infinity)} />
+              </View>
+            ))}
+          </Card>
+        </Section>
+      ) : undefined}
+    </View>
   )
 }

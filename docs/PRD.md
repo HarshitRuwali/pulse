@@ -115,10 +115,15 @@ run. Proxmox enforces what the token may do and records each task in its own log
 - Guests with a protected tag (`critical` by default, configurable) also need their name typed,
   with a warning that the phone may lose its own connection.
 - The hypervisor itself is never rebooted from the app.
-- Every guest is listed on its own page, reached from Fleet, so machines Grafana has no metrics
-  for can be controlled too.
-- The app asks Proxmox what the token may do and shows "view only" where it may not act. This only
-  decides which buttons appear; Proxmox enforces it.
+- Controls live on Fleet, not in Settings. A host's page starts with its buttons, its card has a power
+  button, and guests Grafana has no metrics for are listed on Fleet too. The page of a Proxmox node
+  lists the guests on it. An alert's page has the buttons of the machine the alert is about.
+- A host and a guest are matched by name. Two candidates mean no match, and the person can choose.
+- Guests are never deleted from the app: that needs more rights than `VM.PowerMgmt` and cannot be undone.
+- A guest's page shows the last hour, its hardware and its snapshots. `VM.Audit` is enough for that.
+- The app asks Proxmox what the token may do. Buttons that are not allowed stay visible but locked,
+  and lead to the exact commands that unlock them. Proxmox enforces it; the app never changes
+  permissions itself.
 - The app follows the task Proxmox returns and shows its real result, not just "sent".
 
 ### Restarting a service

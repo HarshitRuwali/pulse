@@ -60,6 +60,7 @@ export const phone = {
   openedFromNotification: false,
   onOpened: undefined as (() => void) | undefined,
   locked: false,
+  copied: undefined as string | undefined,
   /** When set, Face ID stays on screen until this resolves. */
   ask: undefined as Promise<'ok'> | undefined,
 }
@@ -72,6 +73,7 @@ mock.module('app-pulsekit', () => ({
     deleteSecret(key: string) { phone.secrets.delete(key) }
     async authenticate(reason: string) { phone.reasons.push(reason); return phone.ask ?? phone.auth }
     haptic() {}
+    copy(text: string) { phone.copied = text }
     announce() {}
     textScale = 1
     set onTextScaleChanged(_: unknown) {}

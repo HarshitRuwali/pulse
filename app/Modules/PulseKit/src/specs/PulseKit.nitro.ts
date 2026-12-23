@@ -21,6 +21,8 @@ export declare class PulseKit extends HybridObject {
   /** Face ID, Touch ID or the passcode. Never remembers an earlier success. */
   authenticate(reason: string): Promise<AuthResult>
   haptic(kind: HapticKind): void
+  /** Puts text on the clipboard. Never a secret. */
+  copy(text: string): void
   /** True when a tunnel interface holds a Tailscale address. Only used to explain a failure. */
   hasTailnetAddress(): boolean
   /** Speaks a message to VoiceOver users. */

@@ -10,6 +10,7 @@ import { Button, TextButton } from '../ui/press'
 import { Card, Divider, Empty, Loading, Notice, Page, Row, Section } from '../ui/parts'
 import { Body, Display } from '../ui/text'
 import { useTheme } from '../ui/theme'
+import { HostControls, useControls } from './Controls'
 import { explain } from './errors'
 import { useNav } from './routes'
 import { Triage } from './Triage'
@@ -70,6 +71,7 @@ export function AlertPage({ route }: { route: { params: { alert: AlertInstance }
   const nav = useNav()
   const { alert } = route.params
   const color = useAlertColor()
+  const controls = useControls()
   const hostLabel = useAppState((s) => s.settings?.hostLabel) ?? 'host'
   const host = alert.labels[hostLabel]
   const runbook = alert.annotations['runbook_url']
@@ -83,6 +85,8 @@ export function AlertPage({ route }: { route: { params: { alert: AlertInstance }
         {alert.annotations['summary'] ? <Body>{alert.annotations['summary']}</Body> : undefined}
         {alert.annotations['description'] ? <Body size={13.5} tone="dim">{alert.annotations['description']}</Body> : undefined}
       </Card>
+      {/* No list of what runs on a server here: that belongs on its own page. */}
+      {host ? controls.map((c) => <HostControls key={c.extension.id} control={c} host={host} hosts={[]} />) : undefined}
       <Triage alert={alert} />
       {host ? <Button title={`Open ${host}`} onPress={() => { nav.push('Host', { name: host }) }} /> : undefined}
       {runbook && /^https?:\/\//.test(runbook) ? (

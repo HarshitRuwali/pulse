@@ -3,6 +3,7 @@
 
 import { AbortError, isAbort, type HttpResponse, type Transport } from '../../core/http'
 import type { Extension, ExtensionSession, Resource, ResourceAction, TaskState } from '../types'
+import { chartsOf, factsOf, snapshotsOf } from './insight'
 
 type GuestType = 'qemu' | 'lxc'
 type Status = Resource['status']
@@ -88,8 +89,11 @@ function parseID(id: string): Guest {
 }
 
 function guestPath(guest: Guest): string {
-  return `/nodes/${guest.node}/${guest.type}/${guest.vmid}/status`
+  return `/nodes/${guest.node}/${guest.type}/${guest.vmid}`
 }
+
+/** One argument for a shell, whatever is in it. */
+const quoted = (text: string) => `'${text.split("'").join(`'\\''`)}'`
 
 // Parsed by hand: the URL class in React Native runtimes is incomplete, and the
 // host checked here must be exactly the host that gets the token.
@@ -217,6 +221,7 @@ function open(values: Record<string, string>, transport: Transport): ExtensionSe
       found.push({
         id: `${node}/${type}/${vmid}`,
         name: text(entry['name']) ?? detailOf(type, vmid),
+        node,
         detail: detailOf(type, vmid),
         status: toStatus(entry['status']),
         tags,
@@ -260,7 +265,6 @@ function open(values: Record<string, string>, transport: Transport): ExtensionSe
 
     actions(resource) {
       const { type } = parseID(resource.id)
-      if (resource.isViewOnly) return []
       return allowed(resource.status, type).flatMap((id) => {
         const action = ACTIONS[id]
         if (!action) return []
@@ -269,13 +273,65 @@ function open(values: Record<string, string>, transport: Transport): ExtensionSe
       })
     },
 
+    async inspect(resource, signal) {
+      const path = guestPath(parseID(resource.id))
+      const problems: string[] = []
+      let first: unknown
+      // One part that fails must not hide the others.
+      const part = async (what: string, address: string) => {
+        try {
+          return await call('GET', address, signal)
+        } catch (error) {
+          if (isAbort(error)) throw error
+          first ??= error
+          problems.push(`${what} could not be read.`)
+          return undefined
+        }
+      }
+      const [history, config, snapshots] = await Promise.all([
+        part('Its history', `${path}/rrddata?timeframe=hour&cf=AVERAGE`),
+        part('Its hardware', `${path}/config`),
+        part('Its snapshots', `${path}/snapshot`),
+      ])
+      if (problems.length === 3) throw first
+      return { ...chartsOf(history), facts: factsOf(config), snapshots: snapshotsOf(snapshots), problems }
+    },
+
+    unlock(resource) {
+      const user = tokenId.slice(0, tokenId.lastIndexOf('!'))
+      const grant = (title: string, path: string) => ({
+        title,
+        text: [
+          'pveum role add PulseOperator --privs "VM.Audit VM.PowerMgmt"',
+          `pveum acl modify ${path} --tokens ${quoted(tokenId)} --roles PulseOperator`,
+        ].join('\n'),
+        // A token never gets more than its user has. root@pam always has everything. For anyone
+        // else this must stay a choice: it replaces the roles they inherit from above and from groups.
+        ...(user === 'root@pam' ? {} : {
+          also: {
+            when: `Only if ${user} exists just for Pulse, it needs the same right. Do not run this for a person's own account: it replaces the rights that account inherits on these machines.`,
+            text: `pveum acl modify ${path} --users ${quoted(user)} --roles PulseOperator`,
+          },
+        }),
+      })
+      return {
+        where: 'Run it as root in the shell of a Proxmox node.',
+        commands: [
+          ...(resource ? [grant(`only ${resource.name}`, `/vms/${parseID(resource.id).vmid}`)] : []),
+          grant('every machine', '/vms'),
+        ],
+        note: `The first line may say that the role exists. That is fine. A machine with a permission entry of its own stays as it is and needs its own command. Before you unlock everything, give the tag “${protectedTags[0] ?? 'critical'}” to the machines your phone needs to reach your network, such as the router, DNS and VPN: Pulse then asks for their name first.`,
+      }
+    },
+
     async run(resource, actionId) {
       const guest = parseID(resource.id)
       const label = `${resource.name} (${detailOf(guest.type, guest.vmid)})`
+      if (resource.isViewOnly) throw new Error(`Nothing was sent: the token may only look at ${label}.`)
       if (busy.has(resource.id)) throw new Error(`An action for ${label} is already being sent.`)
       busy.add(resource.id)
       try {
-        const current = record(await call('GET', `${guestPath(guest)}/current`))
+        const current = record(await call('GET', `${guestPath(guest)}/status/current`))
         if (!current) throw new Error('Proxmox sent an answer that could not be read.')
         const name = text(current['name']) ?? detailOf(guest.type, guest.vmid)
         if (name !== resource.name) {
@@ -294,7 +350,7 @@ function open(values: Record<string, string>, transport: Transport): ExtensionSe
         if (!allowed(status, guest.type).includes(actionId)) {
           throw new Error(`Nothing was sent: ${label} is ${status === 'unknown' ? 'in an unknown state' : status}, so this action no longer applies.`)
         }
-        const upid = await call('POST', `${guestPath(guest)}/${actionId}`)
+        const upid = await call('POST', `${guestPath(guest)}/status/${actionId}`)
         if (typeof upid !== 'string' || !UPID.test(upid)) {
           throw new Error(`Proxmox did not return a task to follow. ${CHECK_FIRST}`)
         }

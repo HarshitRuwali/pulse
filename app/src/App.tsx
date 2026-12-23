@@ -6,7 +6,7 @@ import { needsAttention } from './core/alerts'
 import { alertKey } from './core/parsing'
 import { AlertPage, Alerts } from './screens/Alerts'
 import { Board, Boards } from './screens/Boards'
-import { ActionPage, LinkPage } from './screens/Controls'
+import { ActionPage, LinkPage, UnlockPage } from './screens/Controls'
 import { Fleet } from './screens/Fleet'
 import { HistoryPage } from './screens/History'
 import { Host } from './screens/Host'
@@ -147,6 +147,7 @@ export function App() {
           <Stack.Screen name="History" component={HistoryPage} />
           <Stack.Screen name="Resources" component={ResourcesPage} />
           <Stack.Screen name="Resource" component={ResourcePage} />
+          <Stack.Screen name="Unlock" component={UnlockPage} />
           <Stack.Screen name="Link" component={LinkPage} />
           <Stack.Screen name="Action" component={ActionPage} />
         </Stack.Navigator>

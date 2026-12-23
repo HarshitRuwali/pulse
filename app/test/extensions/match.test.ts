@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { matchResource } from '../../src/extensions/match'
+import { isSameName, matchResource } from '../../src/extensions/match'
 import { extensionById } from '../../src/extensions/registry'
 import type { Resource } from '../../src/extensions/types'
 
@@ -38,4 +38,10 @@ test('an override wins, and may mean no match', () => {
 test('registry', () => {
   expect(extensionById('proxmox')?.name).toBe('Proxmox VE')
   expect(extensionById('nope')).toBeUndefined()
+})
+
+test('the same machine under a short and a full name, but never a guess', () => {
+  expect(isSameName('Node-A', 'node-a')).toBe(true)
+  expect(isSameName('node-a.example.com', 'node-a')).toBe(true)
+  for (const [a, b] of [['node-a.example.com', 'node-a.example.org'], ['node-a', 'node-b'], ['', ''], ['10.0', '10.1']] as const) expect(isSameName(a, b)).toBe(false)
 })

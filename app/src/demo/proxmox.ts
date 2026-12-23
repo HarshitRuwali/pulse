@@ -93,6 +93,10 @@ export function demoProxmox(taskMs = 2000, onChange: (name: string, isRunning: b
         : { upid, node: NODE, status: 'stopped', exitstatus: task.exit })
     }
 
+    const about = /^\/nodes\/node-a\/(qemu|lxc)\/(\d+)\/(rrddata|config|snapshot)$/.exec(path)
+    const subject = all.find((g) => g.type === about?.[1] && g.vmid === Number(about?.[2]))
+    if (method === 'GET' && about && subject) return data(describe(subject, about[3] ?? ''))
+
     const guestPath = /^\/nodes\/node-a\/(qemu|lxc)\/(\d+)\/status\/([a-z]+)$/.exec(path)
     const guest = all.find((g) => g.type === guestPath?.[1] && g.vmid === Number(guestPath?.[2]))
     if (!guestPath || !guest) return fail(500, 'Configuration file does not exist')
@@ -116,6 +120,27 @@ export function demoProxmox(taskMs = 2000, onChange: (name: string, isRunning: b
       apply: () => { if (!fails) { guest.status = next.to; onChange(guest.name, next.to === 'running') } },
     })
     return data(upid)
+  }
+
+  function describe(guest: Guest, what: string): unknown {
+    const now = Math.floor(Date.now() / 60_000) * 60
+    if (what === 'rrddata') {
+      return Array.from({ length: 60 }, (_, i) => {
+        const time = now - (59 - i) * 60
+        const wave = 1 + Math.sin(i / 6 + guest.vmid) / 2
+        // Proxmox leaves the values out while a guest is off.
+        return guest.status === 'stopped' ? { time } : {
+          time, cpu: 0.05 * (guest.vmid % 5 + 1) * wave, maxcpu: 4, mem: 2.2e9 + 2e8 * wave, maxmem: 4e9,
+          netin: 9e4 * wave, netout: 4e4 * wave, diskread: 2e4 * wave, diskwrite: 1.6e5 * wave,
+        }
+      })
+    }
+    if (what === 'snapshot') {
+      return [{ name: 'before-upgrade', snaptime: now - 6 * 86_400 }, { name: 'current', digest: 'x', running: 1 }]
+    }
+    return guest.type === 'qemu'
+      ? { name: guest.name, ostype: 'l26', cores: 4, sockets: 1, memory: '4096', onboot: 1, scsi0: `local-lvm:vm-${guest.vmid}-disk-0,size=64G`, ide2: 'none,media=cdrom', net0: 'virtio=02:00:00:00:00:01,bridge=vmbr0,tag=20' }
+      : { hostname: guest.name, ostype: 'debian', cores: 2, memory: 2048, rootfs: `local-lvm:vm-${guest.vmid}-disk-0,size=16G`, net0: 'name=eth0,bridge=vmbr0,ip=dhcp' }
   }
 
   return {

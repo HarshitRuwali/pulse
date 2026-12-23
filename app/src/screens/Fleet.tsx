@@ -6,18 +6,18 @@ import type { HostSummary } from '../core/types'
 import { widgetData } from '../core/widget'
 import { isDemo } from '../demo'
 import { format } from '../core/units'
-import { extensions } from '../extensions/registry'
 import { kit, store } from '../state/device'
 import { useAppState, useLoad } from '../state/hooks'
 import { ageNote, isStale, useAlerts, useHosts } from '../state/queries'
 import { loadColor, themeById } from '../theme/themes'
 import { Sparkline } from '../ui/charts'
-import { Card, Dot, Empty, Field, Icon, Loading, Meter, Notice, Page, Segmented } from '../ui/parts'
+import { Card, Dot, Empty, Field, Icon, Loading, Meter, Notice, Page, Section, Segmented } from '../ui/parts'
 import { Press, TextButton } from '../ui/press'
 import { Body, Display, Figure } from '../ui/text'
 import { useTheme } from '../ui/theme'
 import { explain } from './errors'
-import { ExtensionRow } from './Resources'
+import { machineOf, ResourceList, useControls } from './Controls'
+import { ExtensionRow, unmeasured } from './Resources'
 import { useNav } from './routes'
 
 type Layout = 'graphs' | 'list'
@@ -26,7 +26,7 @@ export function Fleet() {
   const nav = useNav()
   const { p } = useTheme()
   const settings = useAppState((s) => s.settings)
-  const enabled = useAppState((s) => s.extensions)
+  const controls = useControls()
   const favourites = useAppState((s) => s.favourites.hosts)
   const [layout, setLayout] = useState<Layout>('graphs')
   const [search, setSearch] = useState('')
@@ -49,6 +49,17 @@ export function Fleet() {
     kit.setWidgetData(widgetData(all, attention, history.data?.total, themeById(theme), hosts.loadedAt))
   }, [all, attention, history.data, theme])
 
+  const names = all?.map((h) => h.name)
+  const others = names ? controls.map((c) => ({ extension: c.extension, list: unmeasured(c, names, search.trim().toLowerCase()) })).filter((o) => o.list.length > 0) : []
+  /** The way from a machine's card straight to its buttons. */
+  const powerOf = (host: string) => {
+    for (const control of controls) {
+      const machine = machineOf(control, host)
+      if (machine) return { onPower: () => { nav.push('Resource', { extensionId: control.extension.id, id: machine.id, name: machine.name }) } }
+    }
+    return {}
+  }
+
   return (
     <Page title="fleet" hasDock
       right={<Segmented value={layout} onChange={setLayout} options={[{ id: 'graphs', title: 'Graphs' }, { id: 'list', title: 'List' }]} />}>
@@ -60,19 +71,23 @@ export function Fleet() {
         : all.length === 0
           ? <Empty title="no machines" message="Grafana returned no hosts. The host label in Settings may be wrong." />
           : <Summary hosts={all} alerts={attention} history={history.data} />}
-      {extensions.filter((e) => e.provides === 'controls' && enabled[e.id]).map((e) => <ExtensionRow key={e.id} id={e.id} />)}
+      {controls.map((c) => <ExtensionRow key={c.extension.id} control={c} />)}
       {all && all.length > 6 ? <Field label="Search machines" placeholder="Search machines" returnKey="search" onChange={setSearch} /> : undefined}
-      {all && all.length > 0 && shown.length === 0 ? <Empty title="no match" message={`No machine is called “${search.trim()}”.`} /> : undefined}
+      {all && all.length > 0 && shown.length === 0 && others.length === 0 ? <Empty title="no match" message={`No machine is called “${search.trim()}”.`} /> : undefined}
       {layout === 'graphs'
         ? shown.map((host) => (
           <HostCard key={host.name} host={host} isFavourite={favourites.includes(host.name)} history={history.data} onPress={() => { nav.push('Host', { name: host.name }) }}
-            onForget={() => { store.forgetHost(host.name); setForgotten((n) => n + 1) }} />
+            onForget={() => { store.forgetHost(host.name); setForgotten((n) => n + 1) }}
+            {...powerOf(host.name)} />
         ))
         : shown.length > 0 ? (
           <Card padding={0}>
             {shown.map((host, i) => <HostLine key={host.name} host={host} isFirst={i === 0} onPress={() => { nav.push('Host', { name: host.name }) }} />)}
           </Card>
         ) : undefined}
+      {others.map(({ extension, list }) => (
+        <Section key={extension.id} title={`more in ${extension.name}`} detail={String(list.length)}><ResourceList extensionId={extension.id} list={list} /></Section>
+      ))}
       {hosts.loadedAt === undefined || hosts.error ? undefined : <Body size={11.5} tone="faint" align="center" color={p.faint}>{`Updates every ${store.getState().refreshSeconds} s`}</Body>}
     </Page>
   )
@@ -121,24 +136,35 @@ function detail(host: HostSummary, history: HostHistory | undefined): string {
   ].filter(Boolean).join(' · ')
 }
 
-function HostCard({ host, isFavourite, history, onPress, onForget }: { host: HostSummary; isFavourite: boolean; history: FleetHistory | undefined; onPress: () => void; onForget: () => void }) {
-  const { p } = useTheme()
+function HostCard({ host, isFavourite, history, onPress, onForget, onPower }: {
+  host: HostSummary; isFavourite: boolean; history: FleetHistory | undefined; onPress: () => void; onForget: () => void; onPower?: () => void
+}) {
+  const { p, hairline } = useTheme()
   const mine = history?.byHost[host.name]
   const lines = [mine?.cpu, mine?.memory].filter((s) => s !== undefined)
   const percent = (value: number | undefined) => (value === undefined ? '-' : format(value, 'percent', 0))
+  const label = `${host.name}, ${detail(host, mine) || 'up'}, CPU ${percent(host.cpuPercent)}, memory ${percent(host.memoryPercent)}, disk ${percent(host.rootDiskPercent)}`
   return (
-    <View layout={{ gap: 7 }}>
-      <Press label={`${host.name}, ${detail(host, mine) || 'up'}, CPU ${percent(host.cpuPercent)}, memory ${percent(host.memoryPercent)}, disk ${percent(host.rootDiskPercent)}`}
-        onPress={onPress} layout={{ gap: 7 }}>
-        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 4 }}>
+    <View layout={{ gap: onPower ? 1 : 7 }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
+        <Press label={label} onPress={onPress} layout={{ flex: 1, minHeight: onPower ? 44 : 24, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 4 }}>
           <Dot color={host.isUp ? p.green : p.red} />
           <Display size={13} tone="label" layout={{ flexShrink: 1 }}>{host.name}</Display>
           {isFavourite ? <Icon name="star.fill" size={9} color={p.accentHi} /> : undefined}
           <View layout={{ flex: 1 }} />
           <Figure size={11.5} color={host.isUp ? p.faint : p.red}>{detail(host, mine)}</Figure>
-          <Icon name="chevron.right" size={10} color={p.faint} />
-        </View>
-        {host.isUp ? (
+          {onPower ? undefined : <Icon name="chevron.right" size={10} color={p.faint} />}
+        </Press>
+        {onPower ? (
+          <Press label={`Controls for ${host.name}`} onPress={onPower} layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+            <View layout={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderWidth: 1 }} style={{ background: p.surface, borderColor: hairline, cornerRadius: 16 }}>
+              <Icon name="power" size={14} color={p.accentHi} />
+            </View>
+          </Press>
+        ) : undefined}
+      </View>
+      {host.isUp ? (
+        <Press label={`${host.name}, charts`} onPress={onPress}>
           <Card gap={8}>
             <View layout={{ flexDirection: 'row', gap: 14 }}>
               <Reading title="cpu" value={host.cpuPercent} />
@@ -149,8 +175,8 @@ function HostCard({ host, isFavourite, history, onPress, onForget }: { host: Hos
               <Sparkline series={lines} colors={mine?.cpu ? [p.accentHi, p.label] : [p.label]} from={history.from} to={history.to} max={100} label="CPU and memory, last hour" />
             ) : undefined}
           </Card>
-        ) : undefined}
-      </Press>
+        </Press>
+      ) : undefined}
       {host.isRemembered ? (
         <Card padding={6}>
           <View layout={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 8 }}>

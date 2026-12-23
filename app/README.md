@@ -46,7 +46,8 @@ Pulse needs an API token that may see guests and change their power state, and n
 these as root on a Proxmox node. Going in steps means nothing can be stopped until you have seen
 that the app reads your machines correctly.
 
-**1. Look only.** Every machine shows "view only" in the app.
+**1. Look only.** The app shows every machine with its charts, hardware and snapshots. The buttons are
+there but locked, and tapping one shows the commands below with your own token filled in.
 
 ```bash
 pveum role add PulseViewer --privs "VM.Audit"
@@ -59,7 +60,7 @@ pveum acl modify /vms --tokens 'pulse@pve!phone' --roles PulseViewer
 
 In the app: Settings, Proxmox VE, with the token ID `pulse@pve!phone`.
 
-**2. One machine.** The buttons appear on that machine only.
+**2. One machine.** Its buttons unlock by themselves, on that machine only.
 
 ```bash
 pveum acl modify /vms/<vmid> --users pulse@pve --roles PulseOperator
@@ -73,6 +74,13 @@ on (router, DNS, VPN, reverse proxy): the app then asks for their name before an
 pveum acl modify /vms --users pulse@pve --roles PulseOperator
 pveum acl modify /vms --tokens 'pulse@pve!phone' --roles PulseOperator
 ```
+
+**Then, in the app:** Fleet, tap a machine: Reboot, Shut down and Force stop (or Start) are at the top.
+The round power button on a card goes straight there. An alert about a machine has the same buttons on
+its own page. Machines that Grafana has no metrics for are at the end of Fleet.
+
+Pulse finds the machine by itself when its name in Proxmox is the same as in Grafana's host label. If the
+names differ, open it on Fleet and tap Choose machine once.
 
 To revoke it: `pveum user token remove pulse@pve phone`.
 

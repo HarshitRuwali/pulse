@@ -19,7 +19,7 @@ test('reads a fleet over HTTP', async () => {
   const api = client()
   expect(await api.checkConnection()).toBe('13.4.0')
   const hosts = await api.hosts()
-  expect(hosts.map((h) => h.name)).toEqual(['host-a', 'host-b', 'host-c', 'host-core', 'host-paused', 'host-stuck'])
+  expect(hosts.map((h) => h.name)).toEqual(['host-a', 'host-b', 'host-c', 'host-core', 'host-paused', 'host-stuck', 'node-a'])
   expect(hosts.filter((h) => !h.isUp).map((h) => h.name)).toEqual(['host-c'])
   const history = await fleetHistory(api, 'host', Date.now())
   expect(history.byHost['host-a']?.cpu?.points.length).toBeGreaterThan(50)

@@ -91,6 +91,10 @@ final class HybridPulseKit: HybridPulseKitSpec {
     return TailnetAddress.isPresent()
   }
 
+  func copy(text: String) throws {
+    UIPasteboard.general.string = text
+  }
+
   func announce(message: String) throws {
     UIAccessibility.post(notification: .announcement, argument: message)
   }

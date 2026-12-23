@@ -2,6 +2,7 @@
 // the user; see docs/PRD.md, "Extensions".
 
 import type { Transport } from '../core/http'
+import type { Series } from '../core/types'
 
 export interface ExtensionField {
   key: string
@@ -35,13 +36,15 @@ export interface Resource {
   name: string
   /** The Grafana host it runs on, when the extension knows. Without it, hosts match by `name`. */
   host?: string
+  /** The server that carries it, such as a Proxmox node. That may be a Grafana host too. */
+  node?: string
   /** Short type for people, such as "VM 104" or "CT 101". */
   detail: string
   status: 'running' | 'stopped' | 'paused' | 'unknown'
   tags: string[]
   /** Actions also need the name typed. */
   isProtected: boolean
-  /** The token may look at it but not change it. */
+  /** The token may look at it but not change it. Its actions are then shown locked. */
   isViewOnly: boolean
   /** Only while it runs, and only when the other system reports it. */
   usage?: { cpuPercent: number; memoryPercent: number; uptimeSeconds: number; cores: number }
@@ -53,6 +56,26 @@ export interface ResourceAction {
   risk: Risk
   /** One sentence for the confirmation: what will happen. */
   consequence: string
+}
+
+/** What can be read about one resource, for its own page. */
+export interface Insight {
+  /** The time the charts cover, also where they have no values. */
+  from: number
+  to: number
+  charts: { title: string; unit: string; series: Series[] }[]
+  facts: [name: string, value: string][]
+  snapshots: { name: string; at?: number }[]
+  /** Parts that could not be read, in words for people. */
+  problems: string[]
+}
+
+/** How to let the token act. The change is made on the other system, never by the app. */
+export interface Unlock {
+  where: string
+  /** The narrowest first. `also` is for some setups only, and says for which. */
+  commands: { title: string; text: string; also?: { when: string; text: string } }[]
+  note: string
 }
 
 export type TaskState =
@@ -88,9 +111,12 @@ export interface ExtensionSession {
   /** Proves the settings; resolves to a line such as "Proxmox VE 9.3.1". */
   check(signal?: AbortSignal): Promise<string>
   resources(signal?: AbortSignal): Promise<Resource[]>
-  /** Only the actions that make sense for its status and that the token may do. */
+  /** The actions that make sense for its status, also when `isViewOnly` means they are locked. */
   actions(resource: Resource): ResourceAction[]
+  /** Refuses a resource that is view only. */
   run(resource: Resource, actionId: string): Promise<TaskHandle>
+  inspect?(resource: Resource, signal?: AbortSignal): Promise<Insight>
+  unlock?(resource?: Resource): Unlock
   /** Only when the extension provides triage. */
   assistant?: Assistant
 }
