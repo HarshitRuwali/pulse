@@ -1,14 +1,14 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Image, ScrollView, ScrollViewContent, View, useKeyboardInset, useSafeAreaInsets, type SymbolSource } from 'nitro-ui-renderer'
 import { NativeTextField, Touchable, type FieldProps } from 'app-pulsekit'
 import { isDemo } from '../demo'
-import { useAppState } from '../state/hooks'
+import { useAppState, useForeground } from '../state/hooks'
 import { rgba } from '../theme/themes'
 import { Press, TextButton } from './press'
 import { Body, Display, Figure } from './text'
 import { DOCK_SPACE, GUTTER, useTheme } from './theme'
 
-type SymbolName = Extract<SymbolSource, { sfSymbol: unknown }>['sfSymbol']
+export type SymbolName = Extract<SymbolSource, { sfSymbol: unknown }>['sfSymbol']
 
 export function Icon({ name, size = 17, color, weight = 'semibold' }: { name: SymbolName; size?: number; color: string; weight?: 'regular' | 'medium' | 'semibold' }) {
   return <Image image={{ sfSymbol: name, weight }} resizeMode="contain" layout={{ width: size, height: size }} style={{ tintColor: color }} />
@@ -130,14 +130,32 @@ export function Segmented<T extends string>({ options, value, onChange, isWide =
   )
 }
 
-export function Field(props: Omit<FieldProps, 'textColor' | 'placeholderColor' | 'layout' | 'style'> & { title?: string; help?: string }) {
+export function Field(props: Omit<FieldProps, 'textColor' | 'placeholderColor' | 'layout' | 'style' | 'revealed'> & { title?: string; help?: string }) {
   const { p, hairline, textScale } = useTheme()
-  const { title, help, ...field } = props
+  const { title, help, onChange, ...field } = props
+  const [hasText, setHasText] = useState(Boolean(field.defaultValue))
+  const [isRevealed, setRevealed] = useState(false)
+  const isForeground = useForeground()
+  useEffect(() => { if (!isForeground) setRevealed(false) }, [isForeground])
+  const canReveal = field.secret === true && hasText
   return (
     <View layout={{ gap: 6 }}>
       {title ? <Body size={12.5} tone="dim" layout={{ marginLeft: 4 }}>{title}</Body> : undefined}
-      <View layout={{ paddingHorizontal: 12, borderWidth: 1 }} style={{ background: p.surface, cornerRadius: 12, borderColor: hairline }}>
-        <NativeTextField {...field} fontSize={15 * textScale} textColor={p.text} placeholderColor={p.faint} layout={{ height: Math.max(46, 34 * textScale) }} />
+      <View layout={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 12, paddingRight: canReveal ? 2 : 12, borderWidth: 1 }} style={{ background: p.surface, cornerRadius: 12, borderColor: hairline }}>
+        <NativeTextField {...field} {...(field.secret ? { revealed: isRevealed } : {})} fontSize={15 * textScale} textColor={p.text} placeholderColor={p.faint}
+          onChange={(text) => {
+            setHasText(text !== '')
+            // What is entered into an empty field next starts hidden again.
+            if (text === '') setRevealed(false)
+            onChange?.(text)
+          }}
+          layout={{ flex: 1, height: Math.max(46, 34 * textScale) }} />
+        {canReveal ? (
+          <Press label={`${isRevealed ? 'Hide' : 'Show'} ${field.label}`} onPress={() => { setRevealed(!isRevealed) }}
+            layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name={isRevealed ? 'eye.slash' : 'eye'} size={18} color={p.dim} />
+          </Press>
+        ) : undefined}
       </View>
       {help ? <Body size={12} tone="faint" layout={{ marginLeft: 4 }}>{help}</Body> : undefined}
     </View>

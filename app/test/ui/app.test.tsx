@@ -39,6 +39,14 @@ beforeAll(async () => {
 })
 afterAll(async () => { await act(async () => { ui.unmount() }); grafana.stop(true); proxmox.stop(); helper.stop(); void hermes.stop() })
 
+test('a token is hidden while it is entered, and the eye shows it', async () => {
+  const revealed = () => all('NativeTextField').find((n) => n.props['label'] === 'Service account token')?.props['revealed']
+  expect(revealed()).toBe(false); expect(() => button('Show Service account token')).toThrow(); expect(() => button('Show Grafana address')).toThrow()
+  await type('Service account token', 'x'); expect(revealed()).toBe(false)
+  await press('Show Service account token'); expect(revealed()).toBe(true); await press('Hide Service account token'); expect(revealed()).toBe(false)
+  // Emptied while shown: the next one starts hidden.
+  await press('Show Service account token'); await type('Service account token', ''); expect(revealed()).toBe(false)
+})
 test('connects from the first screen', async () => {
   expect(texts()).toContain('your machines, in your pocket.')
   await type('Grafana address', `http://localhost:${grafana.port}`)

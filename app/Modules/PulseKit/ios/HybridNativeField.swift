@@ -37,6 +37,7 @@ final class HybridNativeField: HybridNativeFieldSpec {
   var label = "" { didSet { view.accessibilityLabel = label } }
   var placeholder = "" { didSet { updatePlaceholder() } }
   var secret = false { didSet { editor.isSecret = secret } }
+  var revealed = false { didSet { editor.isRevealed = revealed } }
   var keyboard: FieldKeyboard = .text { didSet { view.keyboardType = keyboard == .url ? .URL : .asciiCapable } }
   var returnKey: FieldReturnKey = .done {
     didSet {
@@ -79,12 +80,13 @@ final class HybridNativeField: HybridNativeFieldSpec {
   func blur() throws { view.resignFirstResponder() }
 }
 
-/// Owns the real text. Outside editing, a secret field displays dots instead.
+/// Owns the real text. A secret field that is not revealed only ever displays dots.
 final class FieldEditor: NSObject, UITextFieldDelegate {
   weak var field: UITextField?
   var onChange: ((String) -> Void)?
   var onSubmit: (() -> Void)?
   var isSecret = false { didSet { display() } }
+  var isRevealed = false { didSet { display() } }
   private var value = ""
 
   override init() {
@@ -94,7 +96,10 @@ final class FieldEditor: NSObject, UITextFieldDelegate {
       self, selector: #selector(leaveScreen), name: UIApplication.didEnterBackgroundNotification, object: nil)
   }
   @objc private func leaveScreen() {
-    if isSecret { field?.resignFirstResponder() }
+    guard isSecret else { return }
+    isRevealed = false
+    // An animation started now would never finish.
+    UIView.performWithoutAnimation { _ = field?.resignFirstResponder() }
   }
 
   func setText(_ text: String) {
@@ -102,19 +107,45 @@ final class FieldEditor: NSObject, UITextFieldDelegate {
     display()
   }
 
-  private func display() {
+  private var isMasked: Bool { isSecret && !isRevealed }
+
+  /// `caret` is a UTF-16 offset. Without one the caret stays where it is.
+  private func display(caret: Int? = nil) {
     guard let field else { return }
-    let isMasked = isSecret && !field.isEditing && !value.isEmpty
-    field.text = isMasked ? String(repeating: "\u{2022}", count: 12) : value
-    field.accessibilityValue = isMasked ? "Hidden" : nil
+    let isHidden = isMasked && !value.isEmpty
+    // While editing there is one dot for each UTF-16 unit, so positions in the dots are
+    // positions in the text. Otherwise the number of dots says nothing about its length.
+    let text = isHidden ? String(repeating: "\u{2022}", count: field.isEditing ? value.utf16.count : 12) : value
+    let place = caret ?? field.selectedTextRange.map { field.offset(from: field.beginningOfDocument, to: $0.end) }
+    field.text = text
+    field.accessibilityValue = isHidden ? "Hidden" : nil
+    if field.isEditing, let place, let position = field.position(from: field.beginningOfDocument, offset: min(place, text.utf16.count)) {
+      field.selectedTextRange = field.textRange(from: position, to: position)
+    }
+  }
+
+  /// Applies an edit of the dots to the real text.
+  func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+    guard isMasked else { return true }
+    let old = value as NSString
+    guard range.location != NSNotFound, NSMaxRange(range) <= old.length else { return false }
+    let entered = string.components(separatedBy: .newlines).joined()
+    value = old.replacingCharacters(in: range, with: entered)
+    display(caret: range.location + entered.utf16.count)
+    onChange?(value)
+    return false
   }
 
   @objc func changed(_ sender: UITextField) {
+    // Every edit of the dots goes through the method above. One that did not must not
+    // turn the dots into the value.
+    if isMasked { display(); return }
     value = sender.text ?? ""
     onChange?(value)
   }
 
-  func textFieldDidBeginEditing(_ textField: UITextField) { display() }
+  // The dots shown until now had another length, so the old place means nothing.
+  func textFieldDidBeginEditing(_ textField: UITextField) { display(caret: isMasked ? value.utf16.count : nil) }
   func textFieldDidEndEditing(_ textField: UITextField) { display() }
   func textFieldShouldReturn(_ textField: UITextField) -> Bool {
     textField.resignFirstResponder()

@@ -21,6 +21,7 @@ export interface FieldProps extends Omit<SharedViewProps, 'children'> {
   label: string
   placeholder?: string
   secret?: boolean
+  revealed?: boolean
   keyboard?: 'text' | 'url'
   returnKey?: 'next' | 'go' | 'done' | 'search'
   fontSize?: number
@@ -67,6 +68,7 @@ export const NativeTextField = registerView('PulseField', (props) => {
   label: (view, value) => { view.label = value },
   placeholder: (view, value) => { view.placeholder = value ?? '' },
   secret: (view, value) => { view.secret = value ?? false },
+  revealed: (view, value) => { view.revealed = value ?? false },
   keyboard: (view, value) => { view.keyboard = value ?? 'text' },
   returnKey: (view, value) => { view.returnKey = value ?? 'done' },
   fontSize: (view, value) => { view.fontSize = value ?? 15 },
