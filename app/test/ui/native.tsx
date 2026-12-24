@@ -47,6 +47,22 @@ mock.module('nitro-ui-navigation', () => ({
   createStackNavigator: core.createNavigatorFactory(StackNavigator),
 }))
 
+/** How many requests the app is waiting for. Tests wait for these, not for a fixed time. */
+export const network = { open: 0 }
+const send = globalThis.fetch
+globalThis.fetch = (async (...request: Parameters<typeof fetch>) => {
+  network.open++
+  try {
+    const answer = await send(...request)
+    // Read here, so that a request counts as open until its whole answer has arrived.
+    return new Response(await answer.text() || null, { status: answer.status, headers: answer.headers })
+  } finally { network.open-- }
+}) as typeof fetch
+
+// The app asks a server every 1.5 s how an action is going. The fake ones finish much sooner.
+const { follow } = await import('../../src/state/follow')
+mock.module('../../src/state/follow', () => ({ follow: ((task, options) => follow(task, options ?? { intervalMs: 50 })) as typeof follow }))
+
 export const phone = {
   secrets: new Map<string, string>(),
   auth: 'ok' as 'ok' | 'cancelled' | 'failed' | 'unavailable',
