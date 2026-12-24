@@ -56,9 +56,10 @@ test('connects from the first screen', async () => {
   await until('average cpu')
   expect(phone.secrets.get('grafana-token')).toBe(FAKE_GRAFANA_TOKEN)
 })
+/** What Grafana was asked about hosts and alerts so far. */
+const asked = async () => ((await (await fetch(`http://localhost:${grafana.port}/ctl/log`)).json()) as string[])
+  .filter((line) => line.includes('/v1/rules') || line.includes('node_uname_info[30d]')).map((line) => (line.includes('rules') ? 'alerts' : 'hosts'))
 test('screens share what they ask of Grafana, until something was done', async () => {
-  const asked = async () => ((await (await fetch(`http://localhost:${grafana.port}/ctl/log`)).json()) as string[])
-    .filter((line) => line.includes('/v1/rules') || line.includes('node_uname_info[30d]')).map((line) => (line.includes('rules') ? 'alerts' : 'hosts'))
   // The dock and Fleet both show alerts, which takes two requests. The third asks for the hosts.
   expect((await asked()).sort()).toEqual(['alerts', 'alerts', 'hosts'])
   await press('host-a'); await until('cores'); await press('Back'); await press('alerts'); await until('MemoryAlmostFull'); await press('logs'); await until('host-b'); await press('fleet')
@@ -67,6 +68,17 @@ test('screens share what they ask of Grafana, until something was done', async (
   const { expireAnswers } = await import('../../src/state/hooks')
   await act(async () => { expireAnswers() }); await press('host-a'); await until('cores'); await settle(); expect((await asked()).length).toBe(6)
   await press('Back')
+})
+test('a failed request is not taken for an answer: every page asks again', async () => {
+  const { expireAnswers } = await import('../../src/state/hooks')
+  const real = globalThis.fetch; let tries = 0
+  globalThis.fetch = (async () => { tries++; throw new Error('no network') }) as unknown as typeof fetch
+  try {
+    await act(async () => { expireAnswers() }); await press('alerts'); await until('Retry'); const first = tries
+    await press('fleet'); await until('Retry'); expect(tries).toBeGreaterThan(first)
+  } finally { globalThis.fetch = real }
+  await press('alerts'); await until('MemoryAlmostFull'); expect(texts()).not.toContain('Retry')
+  await press('fleet'); await until('average cpu'); expect(texts()).not.toContain('Retry')
 })
 test('the widgets get the same news, and no secrets', () => {
   const widget = JSON.parse(phone.widget ?? '{}'); expect([widget.up, widget.down, widget.alerts]).toEqual([6, ['host-c'], 3]); expect(widget.spark.length).toBeGreaterThan(20); expect(phone.widget).not.toContain(FAKE_GRAFANA_TOKEN)
@@ -118,7 +130,8 @@ test('reboot is sent once and its real result is shown', async () => {
   phone.auth = 'ok'
   await press('hold to reboot'); await until('done.', 8000)
   expect(sent('/100/status/reboot')).toBe(1); expect(phone.reasons.at(-1)).toContain('host-a')
-  await press('Back'); await press('Back')
+  // What Grafana said before the reboot no longer counts.
+  const before = (await asked()).length; await press('Back'); await settle(200); expect((await asked()).length).toBe(before + 3); await press('Back')
 })
 test('an alert has the buttons of the machine it is about', async () => {
   const before = proxmox.log.filter((l) => l.method === 'POST').length
