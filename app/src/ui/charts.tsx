@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { View } from 'nitro-ui-renderer'
 import { ChartView, type ChartLine } from 'app-pulsekit'
 import { clock } from '../core/clock'
@@ -12,18 +12,30 @@ import { useTheme } from './theme'
 
 export interface PlotRule { value: number; color: string }
 
+/** The same value while its parts are the same: a new list makes the phone draw the whole chart again. */
+function useKept<T>(make: () => T, parts: readonly unknown[]): T {
+  const last = useRef<{ parts: readonly unknown[]; value: T }>(undefined)
+  const old = last.current
+  if (old && old.parts.length === parts.length && parts.every((part, i) => Object.is(part, old.parts[i]))) return old.value
+  const value = make()
+  last.current = { parts, value }
+  return value
+}
+
 /** Small, no axes: the shape of the last while. */
 export function Sparkline({ series, colors, from, to, height = 58, max, label }: {
   series: Series[]; colors: string[]; from: number; to: number; height?: number; max?: number; label: string
 }) {
   const { hairline } = useTheme()
-  const range: PlotRange = { ...chartScale(series, max === undefined ? {} : { min: 0, max }), from, to }
-  const lines: ChartLine[] = series.map((s, i) => ({
-    color: rgba(colors[i % colors.length] ?? '#808080'), points: linePoints(s.points, range), fill: i === 0 ? 0.16 : 0,
-  }))
+  const lines = useKept((): ChartLine[] => {
+    const range: PlotRange = { ...chartScale(series, max === undefined ? {} : { min: 0, max }), from, to }
+    return series.map((s, i) => ({
+      color: rgba(colors[i % colors.length] ?? '#808080'), points: linePoints(s.points, range), fill: i === 0 ? 0.16 : 0,
+    }))
+  }, [from, to, max, ...colors, ...series.map((s) => s.points)])
+  const rules = useKept(() => [0, 0.5, 1].map((y) => ({ color: hairline, y, dashed: false })), [hairline])
   return (
-    <ChartView label={label} lines={lines} layout={{ height }}
-      rules={[0, 0.5, 1].map((y) => ({ color: hairline, y, dashed: false }))} />
+    <ChartView label={label} lines={lines} layout={{ height }} rules={rules} />
   )
 }
 
@@ -40,11 +52,20 @@ export function Plot({ series, unit, decimals, from, to, rules = [], min, max, l
   const palette = [p.accentHi, p.label, p.extra, p.green, p.yellow, p.orange]
   const all = series.slice(0, 12).map((s, i) => ({ ...s, key: `${i}:${s.name}`, color: palette[i % palette.length] ?? p.accentHi }))
   const shown = all.filter((s) => !hidden.has(s.key))
-  const scale = chartScale(shown, { ...(min === undefined ? {} : { min }), ...(max === undefined ? {} : { max }) })
-  const range = { ...scale, from, to }
+  const scale = useKept(() => chartScale(shown, { ...(min === undefined ? {} : { min }), ...(max === undefined ? {} : { max }) }),
+    [min, max, ...shown.map((s) => s.points)])
   const middle = (scale.min + scale.max) / 2
   const text = (value: number) => format(value, unit, decimals)
   const place = (value: number) => (value - scale.min) / (scale.max - scale.min)
+  // A finger on the chart draws this again for every move. The lines stay as they are.
+  const lines = useKept(() => shown.map((s, i): ChartLine => ({
+    color: rgba(s.color), points: linePoints(s.points, { ...scale, from, to }), fill: i === 0 && shown.length < 3 ? 0.14 : 0,
+  })), [scale, from, to, ...shown.flatMap((s) => [s.points, s.color])])
+  const marks = useKept(() => [
+    ...[0, 0.5, 1].map((y) => ({ color: hairline, y, dashed: false })),
+    ...rules.filter((r) => r.value > scale.min && r.value < scale.max)
+      .map((r) => ({ color: rgba(r.color, 0.8), y: place(r.value), dashed: true })),
+  ], [hairline, scale, ...rules.flatMap((r) => [r.value, r.color])])
   const reading = (s: Series) => (cursor === undefined ? s.points.at(-1)?.value : valueAt(s.points, cursor)) ?? NaN
   const last = shown.map((s) => `${s.name} ${text(s.points.at(-1)?.value ?? NaN)}`).join(', ')
   return (
@@ -52,12 +73,7 @@ export function Plot({ series, unit, decimals, from, to, rules = [], min, max, l
       <View layout={{ flexDirection: 'row', gap: 8 }}>
         <ChartView label={`${label}. ${last}`} layout={{ height, flex: 1 }} cursorColor={p.text}
           onScrub={(x) => { setCursor(x === undefined ? undefined : from + x * (to - from)) }}
-          lines={shown.map((s, i) => ({ color: rgba(s.color), points: linePoints(s.points, range), fill: i === 0 && shown.length < 3 ? 0.14 : 0 }))}
-          rules={[
-            ...[0, 0.5, 1].map((y) => ({ color: hairline, y, dashed: false })),
-            ...rules.filter((r) => r.value > scale.min && r.value < scale.max)
-              .map((r) => ({ color: rgba(r.color, 0.8), y: place(r.value), dashed: true })),
-          ]} />
+          lines={lines} rules={marks} />
         <View layout={{ width: axis, height, justifyContent: 'space-between' }}>
           {[scale.max, middle, scale.min].map((value, i) => <Figure key={i} size={10} tone="faint" align="end">{text(value)}</Figure>)}
         </View>

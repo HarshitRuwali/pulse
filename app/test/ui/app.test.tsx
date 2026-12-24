@@ -239,7 +239,10 @@ test('favourites come first and are kept', async () => {
 test('holding a chart reads values at that time', async () => {
   await press('host-a'); await until('root disk'); await until('now')
   const chart = all('ChartView').find((n) => n.props['onScrub'] && String(n.props['label']).startsWith('CPU')); const before = texts()
+  const drawn = () => all('ChartView').flatMap((n) => [n.props['lines'], n.props['rules']]); const lines = drawn()
   await act(async () => { chart?.props['onScrub'](0.25) }); expect(texts()).not.toBe(before); expect(texts()).toMatch(/\d\d:\d\d  \d+(\.\d)?%/)
+  // The same lists as before: new ones would draw every line again for each move of the finger.
+  expect(drawn().every((list, i) => list === lines[i])).toBe(true); expect(lines.length).toBeGreaterThan(8)
   await act(async () => { chart?.props['onScrub'](undefined) }); expect(texts()).not.toMatch(/\d\d:\d\d  \d+/); await press('Back')
 })
 test('nothing goes to a Tailscale address over http while Tailscale is off', async () => {
