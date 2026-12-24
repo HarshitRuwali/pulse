@@ -56,6 +56,30 @@ test('connects from the first screen', async () => {
   await until('average cpu')
   expect(phone.secrets.get('grafana-token')).toBe(FAKE_GRAFANA_TOKEN)
 })
+/** What Grafana was asked about hosts and alerts so far. */
+const asked = async () => ((await (await fetch(`http://localhost:${grafana.port}/ctl/log`)).json()) as string[])
+  .filter((line) => line.includes('/v1/rules') || line.includes('node_uname_info[30d]')).map((line) => (line.includes('rules') ? 'alerts' : 'hosts'))
+test('screens share what they ask of Grafana, until something was done', async () => {
+  // The dock and Fleet both show alerts, which takes two requests. The third asks for the hosts.
+  expect((await asked()).sort()).toEqual(['alerts', 'alerts', 'hosts'])
+  await press('host-a'); await until('cores'); await press('Back'); await press('alerts'); await until('MemoryAlmostFull'); await press('logs'); await until('host-b'); await press('fleet')
+  expect((await asked()).length).toBe(3)
+  // After an action, or a tap on a notification, the next screen asks again.
+  const { expireAnswers } = await import('../../src/state/hooks')
+  await act(async () => { expireAnswers() }); await press('host-a'); await until('cores'); await settle(); expect((await asked()).length).toBe(6)
+  await press('Back')
+})
+test('a failed request is not taken for an answer: every page asks again', async () => {
+  const { expireAnswers } = await import('../../src/state/hooks')
+  const real = globalThis.fetch; let tries = 0
+  globalThis.fetch = (async () => { tries++; throw new Error('no network') }) as unknown as typeof fetch
+  try {
+    await act(async () => { expireAnswers() }); await press('alerts'); await until('Retry'); const first = tries
+    await press('fleet'); await until('Retry'); expect(tries).toBeGreaterThan(first)
+  } finally { globalThis.fetch = real }
+  await press('alerts'); await until('MemoryAlmostFull'); expect(texts()).not.toContain('Retry')
+  await press('fleet'); await until('average cpu'); expect(texts()).not.toContain('Retry')
+})
 test('the widgets get the same news, and no secrets', () => {
   const widget = JSON.parse(phone.widget ?? '{}'); expect([widget.up, widget.down, widget.alerts]).toEqual([6, ['host-c'], 3]); expect(widget.spark.length).toBeGreaterThan(20); expect(phone.widget).not.toContain(FAKE_GRAFANA_TOKEN)
 })
@@ -106,7 +130,8 @@ test('reboot is sent once and its real result is shown', async () => {
   phone.auth = 'ok'
   await press('hold to reboot'); await until('done.', 8000)
   expect(sent('/100/status/reboot')).toBe(1); expect(phone.reasons.at(-1)).toContain('host-a')
-  await press('Back'); await press('Back')
+  // What Grafana said before the reboot no longer counts.
+  const before = (await asked()).length; await press('Back'); await settle(200); expect((await asked()).length).toBe(before + 3); await press('Back')
 })
 test('an alert has the buttons of the machine it is about', async () => {
   const before = proxmox.log.filter((l) => l.method === 'POST').length
@@ -261,6 +286,32 @@ test('triage: from an alert to Hermes and back with the answer', async () => {
   hermes.setMode('fail'); await press('Ask again'); await until('no answer'); await until('ran out of time'); await press('Back')
   await press('fleet'); await until('host-a'); expect(texts()).not.toContain('Hermes')
 }, 20000)
+test('a tapped notification brings the new alert, also when Alerts is already open', async () => {
+  await press('alerts'); await until('MemoryAlmostFull'); expect(texts()).not.toContain('JustNow')
+  await fetch(`http://localhost:${grafana.port}/ctl/alert?name=JustNow`)
+  phone.openedFromNotification = true; await act(async () => { phone.onOpened?.() }); await until('JustNow'); expect(phone.seen).toContain('JustNow')
+})
+test('a request that hangs is not joined, and its late answer does not replace a newer one', async () => {
+  const { expireAnswers } = await import('../../src/state/hooks')
+  const real = globalThis.fetch; const now = Date.now; const held: (() => void)[] = []; const signals: { body: string; signal: AbortSignal }[] = []
+  await press('fleet'); await until('average cpu')
+  globalThis.fetch = (async (url: string, options: RequestInit) => {
+    signals.push({ body: `${url} ${String(options.body)}`, signal: options.signal as AbortSignal })
+    // Answered now, but it arrives only when it is let go.
+    const answer = await real(url, options); await new Promise<void>((resolve) => { held.push(resolve) }); return answer
+  }) as typeof fetch
+  try {
+    await act(async () => { expireAnswers() }); await settle(200); globalThis.fetch = real
+    await fetch(`http://localhost:${grafana.port}/ctl/alert?name=Later`)
+    Date.now = () => now() + 4000
+    await press('alerts'); await until('Later')
+    // Only Fleet wanted the temperatures, and it is gone. The dock still waits for its alerts.
+    expect(signals.find((s) => s.body.includes('hwmon'))?.signal.aborted).toBe(true); expect(signals.find((s) => s.body.includes('/rules'))?.signal.aborted).toBe(false)
+    await act(async () => { for (const letGo of held) letGo() }); await settle(200); expect(texts()).toContain('Later')
+    await press('fleet'); await press('alerts'); expect(texts()).toContain('Later')
+  } finally { globalThis.fetch = real; Date.now = now }
+  await press('fleet'); await until('average cpu')
+})
 test('sign out returns to setup and leaves no secret', async () => {
   await press('settings'); await until('Sign out'); await press('Sign out'); await press('Yes, sign out')
   expect(texts()).toContain('your machines, in your pocket.'); expect(phone.secrets.size).toBe(0)
