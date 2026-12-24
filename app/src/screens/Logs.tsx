@@ -4,6 +4,7 @@ import { clock } from '../core/clock'
 import { hostSelector } from '../core/hostCharts'
 import { rangeSeconds, TIME_RANGES, type TimeRange } from '../core/timeRange'
 import { useAppState, useLoad } from '../state/hooks'
+import { useHosts } from '../state/queries'
 import { Button } from '../ui/press'
 import { Card, Divider, Empty, Field, Loading, Notice, Page, Row, Section, Segmented } from '../ui/parts'
 import { Figure } from '../ui/text'
@@ -18,7 +19,7 @@ export function Logs() {
   const [query, setQuery] = useState('')
   const hostLabel = useAppState((s) => s.settings?.hostLabel) ?? 'host'
   const hasLoki = useAppState((s) => s.settings?.lokiUID !== undefined)
-  const hosts = useLoad('hosts-names', async (api, signal) => (await api.hosts(signal)).map((h) => h.name))
+  const hosts = useHosts()
   const run = () => { if (query.trim() !== '') nav.push('Logs', { query: query.trim(), title: 'query' }) }
   if (!hasLoki) {
     return <Page title="logs" hasDock><Empty title="no loki" message="Grafana has no Loki datasource this token can use." /></Page>
@@ -29,10 +30,10 @@ export function Logs() {
       <Button title="Run" isPrimary isEnabled={query.trim() !== ''} onPress={run} />
       {hosts.error ? <Notice message={explain(hosts.error)} onRetry={hosts.reload} /> : undefined}
       {!hosts.data && !hosts.error ? <Loading what="machines" /> : undefined}
-      {hosts.data?.length ? (
+      {hosts.data?.fetched.length ? (
         <Section title="by machine">
           <Card padding={0}>
-            {hosts.data.map((name, i) => (
+            {hosts.data.fetched.map(({ name }, i) => (
               <View key={name}>
                 {i > 0 ? <Divider /> : undefined}
                 <Row title={name} onPress={() => { nav.push('Logs', { query: `{${hostSelector(hostLabel, name)}}`, title: name }) }} />

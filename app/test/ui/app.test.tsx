@@ -56,6 +56,18 @@ test('connects from the first screen', async () => {
   await until('average cpu')
   expect(phone.secrets.get('grafana-token')).toBe(FAKE_GRAFANA_TOKEN)
 })
+test('screens share what they ask of Grafana, until something was done', async () => {
+  const asked = async () => ((await (await fetch(`http://localhost:${grafana.port}/ctl/log`)).json()) as string[])
+    .filter((line) => line.includes('/v1/rules') || line.includes('node_uname_info[30d]')).map((line) => (line.includes('rules') ? 'alerts' : 'hosts'))
+  // The dock and Fleet both show alerts, which takes two requests. The third asks for the hosts.
+  expect((await asked()).sort()).toEqual(['alerts', 'alerts', 'hosts'])
+  await press('host-a'); await until('cores'); await press('Back'); await press('alerts'); await until('MemoryAlmostFull'); await press('logs'); await until('host-b'); await press('fleet')
+  expect((await asked()).length).toBe(3)
+  // After an action, or a tap on a notification, the next screen asks again.
+  const { expireAnswers } = await import('../../src/state/hooks')
+  await act(async () => { expireAnswers() }); await press('host-a'); await until('cores'); await settle(); expect((await asked()).length).toBe(6)
+  await press('Back')
+})
 test('the widgets get the same news, and no secrets', () => {
   const widget = JSON.parse(phone.widget ?? '{}'); expect([widget.up, widget.down, widget.alerts]).toEqual([6, ['host-c'], 3]); expect(widget.spark.length).toBeGreaterThan(20); expect(phone.widget).not.toContain(FAKE_GRAFANA_TOKEN)
 })
