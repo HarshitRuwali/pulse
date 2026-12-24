@@ -286,6 +286,32 @@ test('triage: from an alert to Hermes and back with the answer', async () => {
   hermes.setMode('fail'); await press('Ask again'); await until('no answer'); await until('ran out of time'); await press('Back')
   await press('fleet'); await until('host-a'); expect(texts()).not.toContain('Hermes')
 }, 20000)
+test('a tapped notification brings the new alert, also when Alerts is already open', async () => {
+  await press('alerts'); await until('MemoryAlmostFull'); expect(texts()).not.toContain('JustNow')
+  await fetch(`http://localhost:${grafana.port}/ctl/alert?name=JustNow`)
+  phone.openedFromNotification = true; await act(async () => { phone.onOpened?.() }); await until('JustNow'); expect(phone.seen).toContain('JustNow')
+})
+test('a request that hangs is not joined, and its late answer does not replace a newer one', async () => {
+  const { expireAnswers } = await import('../../src/state/hooks')
+  const real = globalThis.fetch; const now = Date.now; const held: (() => void)[] = []; const signals: { body: string; signal: AbortSignal }[] = []
+  await press('fleet'); await until('average cpu')
+  globalThis.fetch = (async (url: string, options: RequestInit) => {
+    signals.push({ body: `${url} ${String(options.body)}`, signal: options.signal as AbortSignal })
+    // Answered now, but it arrives only when it is let go.
+    const answer = await real(url, options); await new Promise<void>((resolve) => { held.push(resolve) }); return answer
+  }) as typeof fetch
+  try {
+    await act(async () => { expireAnswers() }); await settle(200); globalThis.fetch = real
+    await fetch(`http://localhost:${grafana.port}/ctl/alert?name=Later`)
+    Date.now = () => now() + 4000
+    await press('alerts'); await until('Later')
+    // Only Fleet wanted the temperatures, and it is gone. The dock still waits for its alerts.
+    expect(signals.find((s) => s.body.includes('hwmon'))?.signal.aborted).toBe(true); expect(signals.find((s) => s.body.includes('/rules'))?.signal.aborted).toBe(false)
+    await act(async () => { for (const letGo of held) letGo() }); await settle(200); expect(texts()).toContain('Later')
+    await press('fleet'); await press('alerts'); expect(texts()).toContain('Later')
+  } finally { globalThis.fetch = real; Date.now = now }
+  await press('fleet'); await until('average cpu')
+})
 test('sign out returns to setup and leaves no secret', async () => {
   await press('settings'); await until('Sign out'); await press('Sign out'); await press('Yes, sign out')
   expect(texts()).toContain('your machines, in your pocket.'); expect(phone.secrets.size).toBe(0)

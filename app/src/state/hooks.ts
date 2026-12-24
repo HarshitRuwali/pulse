@@ -21,35 +21,51 @@ export interface Loaded<T> {
   isLoading: boolean
   reload: () => void
 }
-interface Entry { data: unknown; at: number; isSaved?: boolean }
+interface Entry { data: unknown; at: number; isSaved?: boolean; serial?: number }
 // Lets a tab show its last answer at once when it is opened again. It is keyed by
 // connection, so nothing from another server can come back.
 const cache = new Map<string, Entry>()
 let cacheConnection = 0
 
 /** One question on its way, and how many screens wait for its answer. */
-interface Request { answer: Promise<unknown>; controller: AbortController; users: number }
+interface Request { answer: Promise<unknown>; controller: AbortController; users: number; serial: number; since: number }
 const underway = new Map<string, Request>()
 /** When a shared answer arrived. Gone as soon as asking again failed. */
 const fresh = new Map<string, number>()
 const FRESH_MS = 30_000
+/** Older than this, a request may hang on a network that is gone. A new screen then asks for itself. */
+const JOIN_MS = 3000
+let serial = 0
 
-/** After an action, or news from elsewhere: what was read before must be read again. */
-export function expireAnswers(): void {
+function forgetAnswers(): void {
   fresh.clear()
   // Those on their way still reach who asked, but nobody else.
   underway.clear()
 }
+let epoch = 0
+const expiryListeners = new Set<() => void>()
+const onExpiry = (listener: () => void) => {
+  expiryListeners.add(listener)
+  return () => { expiryListeners.delete(listener) }
+}
+/** After an action, or news from elsewhere: what was read before is read again, at once by the screen in front. */
+export function expireAnswers(): void {
+  forgetAnswers()
+  epoch++
+  for (const listener of [...expiryListeners]) listener()
+}
 
 /** Asks once for everyone who wants the same at the same time. It is cancelled when the last of them leaves. */
-function join(key: string, ask: (signal: AbortSignal) => Promise<unknown>): { answer: Promise<unknown>; leave: () => void } {
-  const known = underway.get(key)
+function join(key: string, ask: (signal: AbortSignal) => Promise<unknown>): { request: Request; leave: () => void } {
+  const open = underway.get(key)
+  const known = open && Math.abs(Date.now() - open.since) < JOIN_MS ? open : undefined
   const controller = known?.controller ?? new AbortController()
-  const request = known ?? { controller, users: 0, answer: ask(controller.signal) }
-  const forget = () => { if (underway.get(key) === request) underway.delete(key) }
+  const request = known ?? { controller, users: 0, serial: ++serial, since: Date.now(), answer: ask(controller.signal) }
+  const isLatest = () => underway.get(key) === request
+  const forget = () => { if (isLatest()) underway.delete(key) }
   if (!known) {
     underway.set(key, request)
-    request.answer.then(() => { if (underway.get(key) === request) fresh.set(key, Date.now()) }, () => { fresh.delete(key) }).finally(forget)
+    request.answer.then(() => { if (isLatest()) fresh.set(key, Date.now()) }, () => { if (isLatest()) fresh.delete(key) }).finally(forget)
   }
   request.users++
   const leave = () => {
@@ -57,7 +73,7 @@ function join(key: string, ask: (signal: AbortSignal) => Promise<unknown>): { an
     // The next screen may want the same, and it joins right after the last one has left.
     queueMicrotask(() => { if (request.users === 0) { controller.abort(); forget() } })
   }
-  return { answer: request.answer, leave }
+  return { request, leave }
 }
 
 function useFocused(): boolean {
@@ -104,7 +120,8 @@ export function useLoad<T>(
   const isFocused = useFocused()
   const isForeground = useForeground()
   const isRunning = isFocused && isForeground
-  if (cacheConnection !== connection) { cache.clear(); expireAnswers(); cacheConnection = connection }
+  const expiries = useSyncExternalStore(onExpiry, () => (options.isShared ? epoch : 0))
+  if (cacheConnection !== connection) { cache.clear(); forgetAnswers(); cacheConnection = connection }
 
   const full = key === undefined ? undefined : `${connection}:${key}`
   if (options.isKept && key !== undefined && full !== undefined && !cache.has(full)) {
@@ -127,16 +144,15 @@ export function useLoad<T>(
     const run = async () => {
       setState((s) => (s.key === full ? { ...s, isLoading: true } : { key: full, isLoading: true }))
       try {
-        let answer: Promise<unknown>
-        if (options.isShared) ({ answer, leave } = join(full, ask))
-        else answer = ask(controller.signal)
-        const data = await answer
+        let request: Request | undefined
+        if (options.isShared) ({ request, leave } = join(full, ask))
+        const data = await (request?.answer ?? ask(controller.signal))
         leave = undefined
         if (controller.signal.aborted) return
-        // Another screen may have put the same answer there already.
-        if (!options.isShared || cache.get(full)?.data !== data) {
+        // Another screen may have put the same answer there already, or one that was asked for later.
+        if (!request || (cache.get(full)?.serial ?? 0) < request.serial) {
           const at = Date.now()
-          cache.set(full, { data, at })
+          cache.set(full, { data, at, ...(request ? { serial: request.serial } : {}) })
           if (options.isKept && key !== undefined) store.saveSnapshot(key, data, at)
         }
         setState({ key: full, isLoading: false })
@@ -156,7 +172,7 @@ export function useLoad<T>(
       timer = setTimeout(() => { void run() }, seconds * 1000 - age)
     } else void run()
     return () => { controller.abort(); leave?.(); clearTimeout(timer) }
-  }, [full, isRunning, seconds, turn])
+  }, [full, isRunning, seconds, turn, expiries])
 
   const reload = useCallback(() => { setTurn((n) => n + 1) }, [])
   const current = state.key === full
