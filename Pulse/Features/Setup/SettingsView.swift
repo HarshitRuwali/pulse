@@ -19,6 +19,7 @@ struct SettingsView: View {
                 datasourceSection
                 ConnectionForm()
                 refreshSection
+                appearanceSection
                 Section {
                     NavigationLink("Explore logs") {
                         LogQueryView()
@@ -34,20 +35,27 @@ struct SettingsView: View {
                         }
                         Button("Cancel", role: .cancel) {}
                     } message: {
-                        Text("The saved address and token are removed from this device.")
+                        Text("The saved address, token and remembered hosts are removed from this device.")
                     }
                 }
             }
             .navigationTitle("Settings")
-            .task(id: LoadKey(settings: model.settings, reload: reloadToken)) {
+            .task(id: LoadKey(connection: model.connectionID, reload: reloadToken)) {
                 await load()
             }
             .refreshable { await load() }
+            .onChange(of: model.settings?.baseURL) {
+                // Nothing shown may come from the previous server. Choosing another
+                // datasource on the same server keeps the list in place.
+                version = nil
+                datasources = []
+                loadError = nil
+            }
         }
     }
 
     private struct LoadKey: Equatable {
-        var settings: ConnectionSettings?
+        var connection: Int
         var reload: Int
     }
 
@@ -63,19 +71,51 @@ struct SettingsView: View {
     @ViewBuilder
     private var datasourceSection: some View {
         if !datasources.isEmpty {
-            Section("Datasources") {
+            Section {
                 ForEach(datasources) { source in
-                    LabeledContent {
-                        if isInUse(source) {
-                            Label("In use", systemImage: "checkmark")
-                        }
+                    Button {
+                        model.useDatasource(source)
                     } label: {
-                        Text(source.name)
-                        Text(source.type)
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(source.name)
+                                Text(source.type)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if isInUse(source) {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(Color.accentColor)
+                                    .accessibilityLabel("In use")
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .tint(.primary)
+                }
+            } header: {
+                Text("Datasources")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Tap a Prometheus or Loki datasource to use it. A tick marks the ones in use.")
+                    ForEach(missingKinds, id: \.self) { kind in
+                        Text("The \(kind) datasource in use is no longer in Grafana. Choose another.")
+                            .foregroundStyle(.red)
                     }
                 }
             }
         }
+    }
+
+    /// Kinds whose saved UID is not among the datasources Grafana lists now.
+    private var missingKinds: [String] {
+        guard let settings = model.settings else { return [] }
+        var result: [String] = []
+        let uids: Set<String> = Set(datasources.map(\.uid))
+        if let uid = settings.prometheusUID, !uids.contains(uid) { result.append("Prometheus") }
+        if let uid = settings.lokiUID, !uids.contains(uid) { result.append("Loki") }
+        return result
     }
 
     private var refreshSection: some View {
@@ -87,19 +127,33 @@ struct SettingsView: View {
         }
     }
 
+    private var appearanceSection: some View {
+        @Bindable var bindable = model
+        return Section("Appearance") {
+            Picker("Appearance", selection: $bindable.appearance) {
+                ForEach(Appearance.allCases) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+    }
+
     private func isInUse(_ source: DatasourceRef) -> Bool {
         source.uid == model.settings?.prometheusUID || source.uid == model.settings?.lokiUID
     }
 
     private func load() async {
+        let connection: Int = model.connectionID
         do {
             let newVersion: String = try await model.api.checkConnection()
             let found: [DatasourceRef] = try await model.api.discoverDatasources()
+            guard connection == model.connectionID else { return }
             version = newVersion
             datasources = found
             loadError = nil
         } catch {
-            if !Task.isCancelled {
+            if !Task.isCancelled && connection == model.connectionID {
                 loadError = error
             }
         }

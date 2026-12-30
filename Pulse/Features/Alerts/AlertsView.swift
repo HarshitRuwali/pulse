@@ -16,10 +16,11 @@ struct AlertsView: View {
                 if let loadError {
                     ErrorBanner(loadError, retry: { reloadToken += 1 })
                 }
-                if hasLoaded && firing.isEmpty && pending.isEmpty {
-                    EmptyHint("All clear", systemImage: "checkmark.seal", message: "No alerts are firing or pending.")
+                if hasLoaded && firing.isEmpty && broken.isEmpty && pending.isEmpty {
+                    EmptyHint("All clear", systemImage: "checkmark.seal", message: "No alerts are firing, pending or failing.")
                 }
                 alertSection("Firing", items: firing)
+                alertSection("Error or no data", items: broken)
                 alertSection("Pending", items: pending)
                 otherSection
             }
@@ -39,9 +40,9 @@ struct AlertsView: View {
 
     private var firing: [AlertInstance] { sorted(alerts.filter { $0.state == .firing }) }
     private var pending: [AlertInstance] { sorted(alerts.filter { $0.state == .pending }) }
-    private var other: [AlertInstance] {
-        sorted(alerts.filter { $0.state != .firing && $0.state != .pending })
-    }
+    /// Rules that cannot evaluate: as worth a look as a firing alert.
+    private var broken: [AlertInstance] { sorted(alerts.filter { $0.state.needsAttention && $0.state != .firing }) }
+    private var other: [AlertInstance] { sorted(alerts.filter { $0.state == .normal }) }
 
     private func sorted(_ items: [AlertInstance]) -> [AlertInstance] {
         items.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }

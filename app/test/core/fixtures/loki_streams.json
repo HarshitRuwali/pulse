@@ -1,0 +1,4 @@
+{"status":"success","data":{"resultType":"streams","result":[
+  {"stream":{"host":"host-a","job":"system"},"values":[["1700000000000000000","level=info first"],["1700000020000000000","level=error third"]]},
+  {"stream":{"host":"pi-1"},"values":[["1700000010000000000","second"]]}
+]}}

@@ -1,0 +1,1112 @@
+#!/usr/bin/python3 -I
+"""pulse-helper: restart listed services on this machine for the Pulse app.
+
+The protocol and the split between the two processes are in docs/SERVICE-HELPER.md.
+
+  serve      unprivileged, listens on the network, runs no commands
+  restarter  root, unix socket only, checks every name itself and runs the commands
+  pair       print the line to paste into the app
+  check      report problems with the key, config and service list
+  init       create the key if there is none
+"""
+
+import argparse
+import collections
+import datetime
+import grp
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import pwd
+import re
+import secrets
+import socket
+import socketserver
+import stat
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+USER = "pulse-helper"
+
+# Protocol (docs/SERVICE-HELPER.md).
+MAX_BODY = 4096
+CLOCK_SKEW = 60
+NONCE_TTL = 180
+JOB_TTL = 600
+SETTLE = 3
+
+# Limits.
+MAX_HEADER = 8192
+MAX_CONNECTIONS = 16
+MAX_PER_ADDRESS = 4
+REQUEST_DEADLINE = 10.0
+SOCKET_TIMEOUT = 5.0
+MAX_NONCES = 4096
+MAX_JOBS = 64
+MAX_RUNNING = 8
+MAX_FAILURE_ADDRESSES = 1024
+FAILURE_LIMIT = 10
+FAILURE_WINDOW = 60
+SLOW_DELAY = 1.0
+MAX_ENTRIES = 100
+MAX_LIST_BYTES = 65536
+STATUS_BUDGET = 8.0
+STATUS_TIMEOUT = 5.0
+STATUS_CACHE = 1.0
+REFUSAL_LOG_LIMIT = 20
+RESTART_TIMEOUT = 180.0
+MAX_MESSAGE = 1024
+MAX_REPLY = 262144
+
+UNIT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9:_.\\@-]{0,246}\.service")
+CONTAINER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
+HEX32 = re.compile(r"[0-9a-f]{32}")
+HEX64 = re.compile(r"[0-9a-f]{64}")
+DIGITS = re.compile(r"[0-9]{1,12}")
+HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}")
+
+
+class Paths:
+    def __init__(self, etc="/etc/pulse-helper", socket_path="/run/pulse-helper/restarter.sock"):
+        self.key = os.path.join(etc, "key")
+        self.config = os.path.join(etc, "config")
+        self.services = os.path.join(etc, "services")
+        self.socket = socket_path
+
+
+class Problem(Exception):
+    """Something wrong on this machine. The text never holds file contents of the key."""
+
+
+class Unsure(Exception):
+    """The restart was started and its result is not known."""
+
+
+class Refused(Exception):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def log(text):
+    # One line per call, ASCII only, so nothing from the network can forge journal lines.
+    safe = text.encode("ascii", "backslashreplace").decode("ascii")
+    safe = "".join(c if " " <= c <= "~" else "?" for c in safe)
+    print(safe[:600], file=sys.stderr, flush=True)
+
+
+# Signing.
+
+def _hex_sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def sign_request(key, method, path, sent_at, nonce, body):
+    message = "\n".join(["pulse1", method, path, sent_at, nonce, _hex_sha256(body)])
+    return hmac.new(key, message.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def sign_answer(key, nonce, status, payload):
+    message = "\n".join(["pulse1-answer", nonce, str(status), _hex_sha256(payload.encode("utf-8"))])
+    return hmac.new(key, message.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+# Files.
+
+def read_key(path):
+    try:
+        with open(path, "rb") as handle:
+            text = handle.read(200)
+    except OSError as error:
+        raise Problem("cannot read the key %s: %s" % (path, error.strerror))
+    text = text.strip()
+    if not re.fullmatch(rb"[0-9a-f]{64}", text):
+        raise Problem("the key %s is not 64 lowercase hex digits" % path)
+    return bytes.fromhex(text.decode("ascii"))
+
+
+def create_key(path, group=USER):
+    """Create the key unless there is one. Returns True when it was created."""
+    if os.path.lexists(path):
+        return False
+    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+    temporary = "%s.%s" % (path, secrets.token_hex(8))
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, "w") as handle:
+            handle.write(secrets.token_hex(32) + "\n")
+            if os.geteuid() == 0:
+                try:
+                    os.fchown(handle.fileno(), 0, grp.getgrnam(group).gr_gid)
+                except KeyError:
+                    raise Problem("there is no group %s; run install.sh first" % group)
+            os.fchmod(handle.fileno(), 0o640)
+        try:
+            os.link(temporary, path)  # fails if a key appeared meanwhile: never overwrites
+        except FileExistsError:
+            return False
+    finally:
+        os.unlink(temporary)
+    return True
+
+
+def parse_address(text):
+    """'192.0.2.10:8787' or '[2001:db8::1]:8787' to (host, port)."""
+    match = re.fullmatch(r"(?:\[([0-9A-Fa-f:.]+)\]|([0-9.]+)):([0-9]{1,5})", text)
+    if not match:
+        raise ValueError("not <ip>:<port> (IPv6 goes in brackets)")
+    six, four, port = match.groups()
+    address = ipaddress.ip_address(six or four)
+    if (address.version == 6) != bool(six):
+        raise ValueError("brackets are for IPv6 only")
+    if not 1 <= int(port) <= 65535:
+        raise ValueError("the port must be 1 to 65535")
+    return str(address), int(port)
+
+
+def is_wildcard(host):
+    address = ipaddress.ip_address(host)
+    mapped = getattr(address, "ipv4_mapped", None)
+    return (mapped or address).is_unspecified
+
+
+def is_machine_name(name):
+    # The same rules as the app: no "|", no spaces, nothing that looks like a key.
+    return bool(re.fullmatch(r"[!-{}~]{1,100}", name)) and not re.search(r"[0-9a-fA-F]{32}", name)
+
+
+class Config:
+    def __init__(self, listen, machine, problems):
+        self.listen = listen
+        self.machine = machine
+        self.problems = problems
+
+
+def read_config(path):
+    listen, machine, any_address, problems = [], "", False, []
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            lines = handle.read(MAX_LIST_BYTES).split("\n")
+    except (OSError, UnicodeError) as error:
+        return Config([], "", ["cannot read %s: %s" % (path, type(error).__name__)])
+    for number, raw in enumerate(lines, 1):
+        line = raw.strip(" \t\r")
+        if not line or line.startswith("#"):
+            continue
+        name, equals, value = (part.strip() for part in line.partition("="))
+        if not equals:
+            problems.append("config line %d: not key=value" % number)
+        elif name == "listen":
+            try:
+                listen.append(parse_address(value))
+            except ValueError as error:
+                problems.append("config line %d: listen: %s" % (number, error))
+        elif name == "machine":
+            machine = value
+        elif name == "allow_any_address" and value in ("yes", "no"):
+            any_address = value == "yes"
+        else:
+            problems.append("config line %d: unknown setting" % number)
+    if not listen:
+        problems.append("config: no listen=<ip>:<port> line")
+    if not is_machine_name(machine):
+        problems.append("config: machine=<name> is missing or has spaces, '|' or non-ASCII")
+    if not any_address:
+        for host, _ in listen:
+            if is_wildcard(host):
+                problems.append("config: %s listens on every address; name one, or set allow_any_address=yes" % host)
+    return Config(listen, machine, problems)
+
+
+class Entry:
+    def __init__(self, identifier, critical):
+        self.id = identifier
+        self.critical = critical
+        if identifier.startswith("docker:"):
+            self.kind, self.target = "docker", identifier[len("docker:"):]
+            self.name = self.target
+        else:
+            self.kind, self.target = "systemd", identifier
+            self.name = identifier[:-len(".service")]
+
+
+def is_entry_id(text):
+    if text.startswith("docker:"):
+        return CONTAINER.fullmatch(text[len("docker:"):]) is not None
+    return (UNIT.fullmatch(text) is not None
+            and not text.endswith("@.service")
+            and not text.startswith(USER))
+
+
+def parse_services(text):
+    """Returns (entries by id, problems). A bad line is left out, never repaired."""
+    entries, problems = collections.OrderedDict(), []
+    for number, raw in enumerate(text.split("\n"), 1):
+        line = raw.strip(" \t\r")
+        if not line or line.startswith("#"):
+            continue
+        words = re.split(r"[ \t]+", line)
+        if not is_entry_id(words[0]) or words[1:] not in ([], ["critical"]):
+            problems.append("services line %d: not a unit or docker:<name>, left out" % number)
+        elif words[0] in entries:
+            problems.append("services line %d: listed twice" % number)
+            entries[words[0]].critical = entries[words[0]].critical or bool(words[1:])
+        elif len(entries) >= MAX_ENTRIES:
+            problems.append("services line %d: more than %d entries, left out" % (number, MAX_ENTRIES))
+        else:
+            entries[words[0]] = Entry(words[0], bool(words[1:]))
+    return entries, problems
+
+
+class ServiceList:
+    """The list on disk, read again on every use and refused unless only root can change it."""
+
+    def __init__(self, path, owner=0):
+        self.path = path
+        self.owner = owner
+
+    def read(self):
+        try:
+            folder = os.stat(os.path.dirname(self.path))
+            descriptor = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError as error:
+            raise Problem("cannot open %s: %s" % (self.path, error.strerror))
+        with os.fdopen(descriptor, "rb") as handle:
+            found = os.fstat(handle.fileno())
+            if not stat.S_ISREG(found.st_mode):
+                raise Problem("%s is not a regular file" % self.path)
+            for what, info in ((self.path, found), ("the folder of %s" % self.path, folder)):
+                if info.st_uid != self.owner:
+                    raise Problem("%s is not owned by root" % what)
+                if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+                    raise Problem("%s is writable by others than root" % what)
+            data = handle.read(MAX_LIST_BYTES + 1)
+        if len(data) > MAX_LIST_BYTES:
+            raise Problem("%s is too large" % self.path)
+        return parse_services(data.decode("utf-8", "replace"))
+
+
+# Commands. Only the restarter uses these.
+
+class Snapshot:
+    def __init__(self, state, since=None, run=None):
+        self.state = state
+        self.since = since
+        self.run = run  # changes when the service has been started again
+
+
+class Commands:
+    ENVIRONMENT = {
+        "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+        "LANG": "C",
+        "LC_ALL": "C",
+        "HOME": "/nonexistent",
+        "DOCKER_CONFIG": "/nonexistent",
+    }
+    PROPERTIES = "LoadState,ActiveState,ActiveEnterTimestamp,ExecMainStartTimestampMonotonic,MainPID,NRestarts"
+    FORMAT = ("{{.Name}}|{{.State.Status}}|{{.State.Restarting}}|{{.State.OOMKilled}}"
+              "|{{.State.StartedAt}}|{{.RestartCount}}")
+
+    def __init__(self, systemctl="/usr/bin/systemctl", docker="/usr/bin/docker",
+                 status_timeout=STATUS_TIMEOUT, restart_timeout=RESTART_TIMEOUT):
+        self.systemctl = systemctl
+        self.docker = docker
+        self.status_timeout = status_timeout
+        self.restart_timeout = restart_timeout
+
+    def _run(self, arguments, timeout, capture):
+        pipe = subprocess.PIPE if capture else subprocess.DEVNULL
+        return subprocess.run(
+            arguments, stdin=subprocess.DEVNULL, stdout=pipe, stderr=pipe, timeout=timeout,
+            env=dict(self.ENVIRONMENT), cwd="/", shell=False, check=False)
+
+    def status(self, entry, timeout=None):
+        timeout = self.status_timeout if timeout is None else timeout
+        try:
+            if entry.kind == "systemd":
+                return self._unit(entry, timeout)
+            return self._container(entry, timeout)
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return Snapshot("unknown")
+
+    def _unit(self, entry, timeout):
+        done = self._run([self.systemctl, "show", "--timestamp=unix", "--property=" + self.PROPERTIES,
+                          "--", entry.target], timeout, True)
+        if done.returncode != 0:
+            return Snapshot("unknown")
+        found = dict(line.partition("=")[::2] for line in done.stdout.decode("utf-8", "replace").split("\n"))
+        active = found.get("ActiveState", "")
+        if found.get("LoadState") == "not-found":
+            return Snapshot("missing")
+        state = {"active": "running", "inactive": "stopped", "failed": "failed", "activating": "changing",
+                 "deactivating": "changing", "reloading": "changing", "refreshing": "changing"}.get(active, "failed")
+        since = re.fullmatch(r"@([0-9]+)", found.get("ActiveEnterTimestamp", ""))
+        return Snapshot(
+            state, int(since.group(1)) if since and state == "running" else None,
+            (found.get("ExecMainStartTimestampMonotonic"), found.get("MainPID"), found.get("NRestarts")))
+
+    def _container(self, entry, timeout):
+        done = self._run([self.docker, "inspect", "--type", "container", "--format", self.FORMAT,
+                          "--", entry.target], timeout, True)
+        if done.returncode != 0:
+            return Snapshot("missing" if b"no such" in done.stderr.lower() else "unknown")
+        fields = done.stdout.decode("utf-8", "replace").strip().split("|")
+        # docker also accepts the start of a container ID as a name. Only an exact name counts.
+        if len(fields) != 6 or fields[0] != "/" + entry.target:
+            return Snapshot("missing")
+        _, status, restarting, oom, started, count = fields
+        if restarting == "true" or status in ("restarting", "removing"):
+            state = "changing"
+        elif status == "running":
+            state = "running"
+        elif status == "dead" or oom == "true":
+            state = "failed"
+        else:
+            state = "stopped"
+        since = None
+        if state == "running" and not started.startswith("0001-"):
+            moment = datetime.datetime.strptime(started[:19], "%Y-%m-%dT%H:%M:%S")
+            since = int(moment.replace(tzinfo=datetime.timezone.utc).timestamp())
+        return Snapshot(state, since, (started, count))
+
+    def restart(self, entry):
+        """Returns None when the command exited 0, else why not."""
+        program = self.systemctl if entry.kind == "systemd" else self.docker
+        try:
+            done = self._run([program, "restart", "--", entry.target], self.restart_timeout, False)
+        except subprocess.TimeoutExpired:
+            raise Unsure("the restart did not finish in %d seconds and may still be running" % self.restart_timeout)
+        except OSError as error:
+            return "the restart command could not be run: %s" % error.strerror
+        if done.returncode != 0:
+            return "the restart command failed with exit status %d" % done.returncode
+        return None
+
+
+# The restarter: root.
+
+class Restarter:
+    def __init__(self, services, commands, settle=SETTLE, sleep=time.sleep, budget=STATUS_BUDGET):
+        self.services = services
+        self.commands = commands
+        self.settle = settle
+        self.sleep = sleep
+        self.budget = budget
+        self._busy = set()
+        self._lock = threading.Lock()
+        self._sweep = threading.Lock()
+        self._last = (-STATUS_CACHE, [])
+        self._refusals = collections.deque(maxlen=REFUSAL_LOG_LIMIT)
+
+    def _list(self):
+        entries, problems = self.services.read()
+        for problem in problems:
+            log(problem)
+        return entries
+
+    def status(self):
+        # One sweep at a time, and its answer is shared: many callers cost no more than one.
+        with self._sweep:
+            taken, found = self._last
+            if time.monotonic() - taken >= STATUS_CACHE:
+                found = self._read_all()
+                self._last = (time.monotonic(), found)
+            return found
+
+    def may_log_refusal(self):
+        """A few a minute, so a flood of them cannot push real entries out of the journal."""
+        now = time.monotonic()
+        with self._lock:
+            if len(self._refusals) == REFUSAL_LOG_LIMIT and self._refusals[0] > now - 60:
+                return False
+            self._refusals.append(now)
+            return True
+
+    def _read_all(self):
+        deadline = time.monotonic() + self.budget
+        found = []
+        for entry in self._list().values():
+            left = deadline - time.monotonic()
+            snapshot = (self.commands.status(entry, min(left, self.commands.status_timeout))
+                        if left > 0 else Snapshot("unknown"))
+            found.append({"id": entry.id, "name": entry.name, "kind": entry.kind, "state": snapshot.state,
+                          "since": snapshot.since, "critical": entry.critical})
+        return found
+
+    def claim(self, identifier):
+        """Check the name against the list as it is now and take its lock."""
+        entry = self._list().get(identifier)
+        if entry is None:
+            raise Refused("not-listed")
+        with self._lock:
+            if entry.id in self._busy or len(self._busy) >= MAX_RUNNING:
+                raise Refused("busy")
+            self._busy.add(entry.id)
+        return entry
+
+    def release(self, entry):
+        with self._lock:
+            self._busy.discard(entry.id)
+        self._last = (-STATUS_CACHE, [])
+
+    def restart(self, entry):
+        """Returns None when the service is running settle seconds later, else why not."""
+        if entry.kind == "docker":
+            if self.commands.status(entry).state == "missing":
+                return "there is no container with this name"
+        failure = self.commands.restart(entry)
+        if failure:
+            return failure
+        first = self.commands.status(entry)
+        self.sleep(self.settle)
+        later = self.commands.status(entry)
+        if later.state != "running":
+            return "the service is not running (%s)" % later.state
+        if first.state != "running" or first.run != later.run:
+            return "the service stopped again after starting"
+        return None
+
+
+def read_line(connection, buffer, limit, deadline):
+    """One line from a unix socket, within a size and a time. Returns (line, rest)."""
+    while b"\n" not in buffer:
+        left = deadline - time.monotonic()
+        if left <= 0 or len(buffer) > limit:
+            raise OSError("no whole line in time or size")
+        connection.settimeout(left)
+        chunk = connection.recv(4096)
+        if not chunk:
+            raise OSError("closed")
+        buffer += chunk
+    line, _, rest = buffer.partition(b"\n")
+    if len(line) > limit:
+        raise OSError("line too long")
+    return line, rest
+
+
+def send_line(connection, value):
+    connection.settimeout(SOCKET_TIMEOUT)
+    connection.sendall(json.dumps(value, separators=(",", ":")).encode("utf-8") + b"\n")
+
+
+class Capped(socketserver.ThreadingMixIn):
+    """A thread per connection, up to a cap. One more is closed at once."""
+
+    daemon_threads = True
+
+    def cap(self, limit):
+        self._slots = threading.BoundedSemaphore(limit)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+    def handle_error(self, request, client_address):
+        # The type only: a traceback or message could carry request data.
+        log("error while handling a connection: %s" % sys.exc_info()[0].__name__)
+
+
+class RestarterHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        connection = self.request
+        credentials = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        _, uid, _ = struct.unpack("3i", credentials)
+        if uid not in self.server.allowed_uids:
+            log("refused a socket connection from uid %d" % uid)
+            return
+        try:
+            line, _ = read_line(connection, b"", MAX_MESSAGE, time.monotonic() + SOCKET_TIMEOUT)
+            message = json.loads(line.decode("utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return
+        try:
+            self.answer(connection, message)
+        except Problem as problem:
+            log(str(problem))
+            send_line(connection, {"ok": False, "error": "internal"})
+
+    def answer(self, connection, message):
+        restarter = self.server.restarter
+        if message == {"op": "status"}:
+            send_line(connection, {"ok": True, "services": restarter.status()})
+            return
+        if not (isinstance(message, dict) and set(message) == {"op", "id", "peer"} and message["op"] == "restart"
+                and isinstance(message["id"], str) and isinstance(message["peer"], str)):
+            send_line(connection, {"ok": False, "error": "bad-request"})
+            return
+        try:
+            peer = str(ipaddress.ip_address(message["peer"]))
+        except ValueError:
+            peer = "unknown"
+        try:
+            entry = restarter.claim(message["id"])
+        except Refused as refused:
+            if restarter.may_log_refusal():
+                log("audit: restart refused peer=%s entry=%s result=%s"
+                    % (peer, ascii(message["id"][:300]), refused.code))
+            send_line(connection, {"ok": False, "error": refused.code})
+            return
+        result, state = "the restarter hit an internal error", "unknown"
+        try:
+            log("audit: restart started peer=%s entry=%s" % (peer, entry.id))
+            try:
+                send_line(connection, {"ok": True})
+            except OSError:
+                pass  # serve went away; the accepted restart still happens
+            try:
+                result = restarter.restart(entry)
+                state = "failed" if result else "succeeded"
+            except Unsure as unsure:
+                result = str(unsure)
+        finally:
+            restarter.release(entry)
+            log("audit: restart finished peer=%s entry=%s result=%s"
+                % (peer, entry.id, state + (": " + result if result else "")))
+        try:
+            send_line(connection, {"state": state, "message": result or ""})
+        except OSError:
+            pass
+
+
+class RestarterServer(Capped, socketserver.UnixStreamServer):
+    def __init__(self, path, restarter, allowed_uids):
+        self.restarter = restarter
+        self.allowed_uids = frozenset(allowed_uids)
+        self.cap(MAX_CONNECTIONS)
+        if os.path.lexists(path):
+            if not stat.S_ISSOCK(os.lstat(path).st_mode):
+                raise Problem("%s exists and is not a socket" % path)
+            os.unlink(path)
+        super().__init__(path, RestarterHandler)
+
+    def server_bind(self):
+        old = os.umask(0o177)
+        try:
+            super().server_bind()
+        finally:
+            os.umask(old)
+        os.chmod(self.server_address, 0o660)
+
+
+# serve: no privileges, no commands.
+
+class RestarterClient:
+    def __init__(self, path, restart_timeout=RESTART_TIMEOUT):
+        self.path = path
+        # The command, the checks around it and the settle time.
+        self.result_timeout = restart_timeout + 4 * STATUS_TIMEOUT + SETTLE
+
+    def _open(self, message):
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            connection.settimeout(SOCKET_TIMEOUT)
+            connection.connect(self.path)
+            send_line(connection, message)
+            line, rest = read_line(connection, b"", MAX_REPLY, time.monotonic() + STATUS_BUDGET + SOCKET_TIMEOUT)
+            reply = json.loads(line.decode("utf-8"))
+            if reply.get("ok") is not True:
+                raise Refused(str(reply.get("error")))
+        except BaseException:
+            connection.close()
+            raise
+        return connection, reply, rest
+
+    def status(self):
+        connection, reply, _ = self._open({"op": "status"})
+        connection.close()
+        return reply["services"]
+
+    def restart(self, identifier, peer):
+        """Returns once accepted, with a function that waits for (state, message)."""
+        connection, _, rest = self._open({"op": "restart", "id": identifier, "peer": peer})
+
+        def wait():
+            with connection:
+                line, _ = read_line(connection, rest, MAX_REPLY, time.monotonic() + self.result_timeout)
+                result = json.loads(line.decode("utf-8"))
+                state = result["state"] if result["state"] in ("succeeded", "failed") else "unknown"
+                return state, str(result["message"])[:300]
+
+        return wait
+
+
+class Nonces:
+    """Seen nonces. They age by `uptime`, a clock nobody can set."""
+
+    def __init__(self, limit=MAX_NONCES):
+        self.limit = limit
+        self._seen = collections.OrderedDict()  # nonce -> (uptime when forgotten, sent at)
+        self._forgotten = -1  # the newest sent_at of a nonce no longer remembered
+        self._lock = threading.Lock()
+
+    def add(self, nonce, sent_at, uptime):
+        """'new', 'replay', or 'full' (a live nonce is never dropped to make room)."""
+        with self._lock:
+            while self._seen and next(iter(self._seen.values()))[0] <= uptime:
+                _, (_, old) = self._seen.popitem(last=False)
+                self._forgotten = max(self._forgotten, old)
+            # At or before a forgotten one, it could be that one, if the clock was set back.
+            if nonce in self._seen or sent_at <= self._forgotten:
+                return "replay"
+            if len(self._seen) >= self.limit:
+                return "full"
+            self._seen[nonce] = (uptime + NONCE_TTL, sent_at)
+            return "new"
+
+
+class Failures:
+    """Bad signatures per address. Only bad requests are ever slowed."""
+
+    def __init__(self):
+        self._by_address = collections.OrderedDict()
+        self._told = {}
+        self._lock = threading.Lock()
+
+    def add(self, address, now):
+        """Returns how many bad signatures this address has sent lately."""
+        with self._lock:
+            recent = self._by_address.pop(address, None)
+            if recent is None:
+                recent = collections.deque(maxlen=FAILURE_LIMIT + 1)
+                while len(self._by_address) >= MAX_FAILURE_ADDRESSES:
+                    self._by_address.popitem(last=False)
+            while recent and recent[0] <= now - FAILURE_WINDOW:
+                recent.popleft()
+            recent.append(now)
+            self._by_address[address] = recent
+            return len(recent)
+
+    def is_news(self, address, now):
+        """True once a window for each address, so a flood does not become a flood of log lines."""
+        with self._lock:
+            for old in [a for a, at in self._told.items() if at <= now - FAILURE_WINDOW]:
+                del self._told[old]
+            if address in self._told or len(self._told) >= MAX_FAILURE_ADDRESSES:
+                return False
+            self._told[address] = now
+            return True
+
+
+class Jobs:
+    def __init__(self, limit=MAX_JOBS):
+        self.limit = limit
+        self._jobs = collections.OrderedDict()  # id -> [state, message, finished at]
+        self._lock = threading.Lock()
+
+    def reserve(self, now):
+        """A new running job, or None when too many are running."""
+        with self._lock:
+            self._expire(now)
+            finished = [key for key, job in self._jobs.items() if job[2] is not None]
+            if len(self._jobs) - len(finished) >= MAX_RUNNING:
+                return None
+            if len(self._jobs) >= self.limit:
+                if not finished:
+                    return None
+                del self._jobs[min(finished, key=lambda key: self._jobs[key][2])]
+            identifier = secrets.token_hex(16)
+            self._jobs[identifier] = ["running", "", None]
+            return identifier
+
+    def finish(self, identifier, state, message, now):
+        with self._lock:
+            self._jobs[identifier] = [state, message, now]
+
+    def drop(self, identifier):
+        with self._lock:
+            self._jobs.pop(identifier, None)
+
+    def get(self, identifier, now):
+        with self._lock:
+            self._expire(now)
+            job = self._jobs.get(identifier)
+            if job is None:
+                return None
+            state, message, _ = job
+            return {"state": state, "message": message} if state in ("failed", "unknown") else {"state": state}
+
+    def _expire(self, now):
+        for key in [k for k, job in self._jobs.items() if job[2] is not None and now - job[2] > JOB_TTL]:
+            del self._jobs[key]
+
+
+class Reply:
+    def __init__(self, status, payload, signature=""):
+        self.status = status
+        self.payload = payload
+        self.signature = signature
+
+
+def compact(value):
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+def unsigned(status, code):
+    return Reply(status, compact({"error": code}))
+
+
+class App:
+    def __init__(self, key, machine, restarter, clock=time.time, slow_delay=SLOW_DELAY):
+        self.key = key
+        self.machine = machine
+        self.restarter = restarter
+        self.clock = clock
+        self.slow_delay = slow_delay
+        # Restarts must repeat this. One captured before a restart of serve, or from another
+        # machine with the same key, names a session that does not exist here.
+        self.session = secrets.token_hex(16)
+        self.nonces = Nonces()
+        self.failures = Failures()
+        self.jobs = Jobs()
+
+    def handle(self, peer, method, path, headers, body):
+        sent_at = headers.get("pulse-time", "")
+        nonce = headers.get("pulse-nonce", "")
+        given = headers.get("pulse-signature", "")
+        well_formed = DIGITS.fullmatch(sent_at) and HEX32.fullmatch(nonce) and HEX64.fullmatch(given)
+        if not (well_formed and hmac.compare_digest(
+                sign_request(self.key, method, path, sent_at, nonce, body), given)):
+            return self._bad_signature(peer)
+
+        def answer(status, value):
+            payload = compact(value)
+            return Reply(status, payload, sign_answer(self.key, nonce, status, payload))
+
+        def error(status, code, message, **more):
+            return answer(status, dict({"error": code, "message": message}, **more))
+
+        now = self.clock()
+        if abs(now - int(sent_at)) > CLOCK_SKEW:
+            return error(401, "clock", "the clocks differ by more than %d seconds" % CLOCK_SKEW, time=int(now))
+        seen = self.nonces.add(nonce, int(sent_at), time.monotonic())
+        if seen == "replay":
+            return error(401, "replay", "this request was already received")
+        if seen == "full":
+            return error(429, "slow-down", "too many requests, try again in a few minutes")
+        try:
+            return self._route(peer, method, path.partition("?")[0], body, answer, error)
+        except Exception as problem:  # anything unexpected is a signed 500, without details
+            log("internal error: %s" % type(problem).__name__)
+            return error(500, "internal", "the helper could not do this; see its journal")
+
+    def _bad_signature(self, peer):
+        now = time.monotonic()
+        count = self.failures.add(peer, now)
+        if count <= FAILURE_LIMIT:
+            return unsigned(401, "signature")
+        if self.failures.is_news(peer, now):
+            log("slowing down %s after repeated bad signatures" % peer)
+        time.sleep(self.slow_delay)
+        return unsigned(429, "slow-down")
+
+    def _route(self, peer, method, path, body, answer, error):
+        if method == "GET" and path == "/v1/services":
+            return answer(200, {"machine": self.machine, "session": self.session, "services": self.restarter.status()})
+        if method == "POST" and path == "/v1/restart":
+            return self._restart(peer, body, answer, error)
+        if method == "GET" and path.startswith("/v1/jobs/"):
+            job = self.jobs.get(path[len("/v1/jobs/"):], self.clock())
+            if job is not None:
+                return answer(200, job)
+        return error(404, "not-found", "there is nothing here")
+
+    def _restart(self, peer, body, answer, error):
+        try:
+            wanted = json.loads(body.decode("utf-8"))
+        except (ValueError, RecursionError):
+            wanted = None
+        if not (isinstance(wanted, dict) and set(wanted) == {"id", "session"}
+                and isinstance(wanted["id"], str) and isinstance(wanted["session"], str)):
+            return error(400, "bad-request", 'the body must be {"id": "<entry>", "session": "<from the list>"}')
+        if not hmac.compare_digest(wanted["session"].encode("utf-8"), self.session.encode("ascii")):
+            return error(409, "stale", "the helper was restarted since the list was read")
+        identifier = wanted["id"]
+        not_listed = "that service is not on the list"
+        # A first filter only. The restarter checks the list itself.
+        if len(identifier) > 300 or not is_entry_id(identifier):
+            log("audit: restart refused peer=%s entry=%s result=not-listed" % (peer, ascii(identifier[:300])))
+            return error(403, "not-listed", not_listed)
+        name = identifier[7:] if identifier.startswith("docker:") else identifier[:-len(".service")]
+        job = self.jobs.reserve(self.clock())
+        if job is None:
+            return error(409, "busy", "too many restarts are running")
+        try:
+            wait = self.restarter.restart(identifier, peer)
+        except Refused as refused:
+            self.jobs.drop(job)
+            if refused.code == "not-listed":
+                return error(403, "not-listed", not_listed)
+            if refused.code == "busy":
+                return error(409, "busy", "%s is already restarting" % name)
+            return error(500, "internal", "the restarter refused; see its journal")
+        except Exception:
+            self.jobs.drop(job)
+            raise
+        threading.Thread(target=self._follow, args=(job, wait), daemon=True).start()
+        return answer(200, {"job": job})
+
+    def _follow(self, job, wait):
+        try:
+            state, message = wait()
+        except Exception as problem:
+            log("lost the restarter: %s" % type(problem).__name__)
+            state, message = "unknown", "the restarter stopped answering, so the result is not known"
+        self.jobs.finish(job, state, message, self.clock())
+
+
+# HTTP, only as much as the protocol needs, with one deadline for the whole request.
+
+class BadRequest(Exception):
+    pass
+
+
+def read_request(connection, deadline):
+    def receive(size):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise OSError("too slow")
+        connection.settimeout(min(left, SOCKET_TIMEOUT))
+        chunk = connection.recv(size)
+        if not chunk:
+            raise OSError("closed")
+        return chunk
+
+    data = b""
+    while b"\r\n\r\n" not in data:
+        if len(data) > MAX_HEADER:
+            raise BadRequest()
+        data += receive(4096)
+    head, _, body = data.partition(b"\r\n\r\n")
+    if len(head) > MAX_HEADER:
+        raise BadRequest()
+    lines = head.decode("latin-1").split("\r\n")
+    first = re.fullmatch(r"([A-Z]{1,10}) (/[!-~]*) HTTP/1\.[01]", lines[0])
+    if not first:
+        raise BadRequest()
+    headers = {}
+    for line in lines[1:]:
+        # Plain string work: a regular expression over a whole line can be made to backtrack for minutes.
+        name, colon, value = line.partition(":")
+        if not colon or not HEADER_NAME.fullmatch(name) or any(c in value for c in "\r\n\0"):
+            raise BadRequest()
+        name = name.lower()
+        if name in headers and (name.startswith("pulse-") or name == "content-length"):
+            raise BadRequest()
+        headers[name] = value.strip(" \t")
+    length = headers.get("content-length", "0")
+    if "transfer-encoding" in headers or not re.fullmatch(r"[0-9]{1,10}", length):
+        raise BadRequest()
+    length = int(length)
+    if length > MAX_BODY or len(body) > length:
+        raise BadRequest()
+    while len(body) < length:
+        body += receive(length - len(body))
+    return first.group(1), first.group(2), headers, body
+
+
+class HTTPHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        peer = self.client_address[0]
+        try:
+            request = read_request(self.request, time.monotonic() + self.server.deadline)
+            reply = self.server.app.handle(peer, *request)
+        except BadRequest:
+            reply = unsigned(400, "bad-request")
+        except OSError:
+            return
+        body = compact({"payload": reply.payload, "signature": reply.signature}).encode("utf-8")
+        head = ("HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n"
+                "Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+                % (reply.status, "OK" if reply.status == 200 else "Error", len(body)))
+        try:
+            self.request.settimeout(SOCKET_TIMEOUT)
+            self.request.sendall(head.encode("ascii") + body)
+        except OSError:
+            pass
+
+
+class Gate:
+    """Connections per address, shared by every listener."""
+
+    def __init__(self, total=MAX_CONNECTIONS, per_address=MAX_PER_ADDRESS):
+        self.total = threading.BoundedSemaphore(total)
+        self.per_address = per_address
+        self.open = collections.Counter()
+        self.lock = threading.Lock()
+
+
+class HTTPServer(Capped, socketserver.TCPServer):
+    allow_reuse_address = True
+    request_queue_size = 32
+
+    def __init__(self, address, app, gate, deadline=REQUEST_DEADLINE):
+        self.app = app
+        self.gate = gate
+        self.deadline = deadline
+        self._slots = gate.total
+        if ":" in address[0]:
+            self.address_family = socket.AF_INET6
+        super().__init__(address, HTTPHandler)
+
+    def verify_request(self, request, client_address):
+        with self.gate.lock:
+            return self.gate.open[client_address[0]] < self.gate.per_address
+
+    def process_request(self, request, client_address):
+        with self.gate.lock:
+            self.gate.open[client_address[0]] += 1
+        if not self._slots.acquire(blocking=False):
+            self._closed(client_address)
+            self.shutdown_request(request)
+            return
+        try:
+            socketserver.ThreadingMixIn.process_request(self, request, client_address)
+        except Exception:
+            self._slots.release()
+            self._closed(client_address)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._closed(client_address)
+
+    def _closed(self, client_address):
+        with self.gate.lock:
+            self.gate.open[client_address[0]] -= 1
+            if not self.gate.open[client_address[0]]:
+                del self.gate.open[client_address[0]]
+
+
+# Subcommands.
+
+def run_forever(servers):
+    for server in servers[1:]:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    servers[0].serve_forever()
+
+
+def serve(paths):
+    if os.geteuid() == 0:
+        raise Problem("serve does not run as root; use the systemd unit")
+    config = read_config(paths.config)
+    if config.problems:
+        raise Problem("; ".join(config.problems))
+    app = App(read_key(paths.key), config.machine, RestarterClient(paths.socket))
+    gate = Gate()
+    try:
+        servers = [HTTPServer(address, app, gate) for address in config.listen]
+    except OSError as error:
+        raise Problem("cannot listen: %s" % error.strerror)
+    log("listening on %s" % ", ".join("%s port %d" % address for address in config.listen))
+    run_forever(servers)
+
+
+def restarter(paths):
+    services = ServiceList(paths.services)
+    allowed = {0}
+    try:
+        allowed.add(pwd.getpwnam(USER).pw_uid)
+    except KeyError:
+        raise Problem("there is no user %s; run install.sh" % USER)
+    server = RestarterServer(paths.socket, Restarter(services, Commands()), allowed)
+    log("restarter ready")
+    run_forever([server])
+
+
+def pairing_line(paths, chosen=None):
+    config = read_config(paths.config)
+    if config.problems:
+        raise Problem("; ".join(config.problems))
+    if chosen:
+        try:
+            host, port = parse_address(chosen)
+        except ValueError as error:
+            raise Problem("--address: %s" % error)
+        if is_wildcard(host):
+            raise Problem("--address must be an address the phone can reach")
+    else:
+        usable = [a for a in config.listen
+                  if not is_wildcard(a[0]) and not ipaddress.ip_address(a[0]).is_loopback]
+        usable = usable or [a for a in config.listen if not is_wildcard(a[0])]
+        if not usable:
+            raise Problem("listening on every address: say which one the phone uses, with --address <ip>:<port>")
+        host, port = usable[0]
+    url = "http://%s:%d" % ("[%s]" % host if ":" in host else host, port)
+    return "pulse1|%s|%s|%s" % (config.machine, url, read_key(paths.key).hex())
+
+
+def check(paths, owner=0):
+    """Returns the list of problems."""
+    problems = list(read_config(paths.config).problems)
+    try:
+        read_key(paths.key)
+        if os.stat(paths.key).st_mode & (stat.S_IWGRP | stat.S_IRWXO):
+            problems.append("the key %s is open to others; it should be mode 0640" % paths.key)
+    except Problem as problem:
+        problems.append(str(problem))
+    try:
+        entries, found = ServiceList(paths.services, owner).read()
+        problems.extend(found)
+        if not entries:
+            problems.append("the service list is empty: nothing can be restarted")
+    except Problem as problem:
+        problems.append(str(problem))
+    return problems
+
+
+def main(argv=None, paths=None, owner=0):
+    parser = argparse.ArgumentParser(prog="pulse-helper", description="Restart listed services for the Pulse app.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("serve", help="answer the app (unprivileged)")
+    commands.add_parser("restarter", help="run restarts (root, unix socket only)")
+    pair = commands.add_parser("pair", help="print the line to paste into the app; it holds the key")
+    pair.add_argument("--address", help="<ip>:<port> to put in the line")
+    commands.add_parser("check", help="report problems with key, config and service list")
+    commands.add_parser("init", help="create the key if there is none")
+    options = parser.parse_args(argv)
+    paths = paths or Paths()
+    try:
+        if options.command == "serve":
+            serve(paths)
+        elif options.command == "restarter":
+            restarter(paths)
+        elif options.command == "pair":
+            print(pairing_line(paths, options.address))
+        elif options.command == "check":
+            problems = check(paths, owner)
+            for problem in problems:
+                print(problem)
+            if not problems:
+                print("ok")
+            return 1 if problems else 0
+        else:
+            print("created %s" % paths.key if create_key(paths.key) else "kept the existing %s" % paths.key)
+    except (Problem, PermissionError) as problem:
+        log("pulse-helper: %s" % problem)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

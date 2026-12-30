@@ -1,0 +1,43 @@
+{
+  "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/v1/services",
+      "body": "",
+      "time": "1767225600",
+      "nonce": "000102030405060708090a0b0c0d0e0f",
+      "signature": "52e94f902257daf24494e8bdfb3a8dafb3a5d1d8676c12577986a021dbb725e9"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/restart",
+      "body": "{\"id\":\"docker:plex\",\"session\":\"ffeeddccbbaa99887766554433221100\"}",
+      "time": "1767225600",
+      "nonce": "000102030405060708090a0b0c0d0e0f",
+      "signature": "78245dff53425d4b439078e1e109dec5ace72fef8149973309c9b1fdb9c1d1c6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/restart",
+      "body": "{\"id\":\"docker:café\",\"session\":\"ffeeddccbbaa99887766554433221100\"}",
+      "time": "1767225600",
+      "nonce": "000102030405060708090a0b0c0d0e0f",
+      "signature": "9ae804912f2304c08a89ff64194d24660c019a1e53372b02397e973b381f5afa"
+    }
+  ],
+  "answers": [
+    {
+      "status": 200,
+      "payload": "{\"job\":\"0f0e0d0c0b0a09080706050403020100\"}",
+      "nonce": "000102030405060708090a0b0c0d0e0f",
+      "signature": "1c8ad7912ee653db40318f75193338ad714d585b66e7355be0157072550fd643"
+    },
+    {
+      "status": 409,
+      "payload": "{\"error\":\"busy\",\"message\":\"plex is already restarting\"}",
+      "nonce": "000102030405060708090a0b0c0d0e0f",
+      "signature": "8a8c50d62bc3de70e132c6405fa6fb542b64929675399943a0131602100dc965"
+    }
+  ]
+}
