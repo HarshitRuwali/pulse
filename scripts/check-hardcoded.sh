@@ -13,13 +13,19 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
+# Files worth the close look below, found in one pass, because that look starts several
+# processes per file. This must match everything the checks below match; more is harmless.
+maybe='([0-9]{1,3}\.){3}[0-9]{1,3}|\.(ts\.net|lan|home\.arpa|internal)|glsa_|eyJrIjoi|Bearer |@[A-Za-z0-9.-]+\.[A-Za-z]{2}|DEVELOPMENT_TEAM'
+# Exit code 1 only means that nothing matched. Names are not quoted, so that they can be opened.
+candidates() { LC_ALL=C git -c core.quotePath=false grep -alE "$@" -e "$maybe" || [[ $? -eq 1 ]]; }
+
 # A while-read loop, not mapfile, and no arrays: macOS ships bash 3.2, which
 # has no mapfile and treats an empty array as unbound under set -u.
 list_files() {
   if [[ "${1:-}" == "--staged" ]]; then
-    git diff --cached --name-only --diff-filter=ACMR
+    git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR | grep -Fxf <(candidates --cached) || true
   else
-    git ls-files
+    candidates
   fi
 }
 
