@@ -109,8 +109,8 @@ run. Proxmox enforces what the token may do and records each task in its own log
 | Shut down | `status/shutdown` | disruptive |
 | Force stop | `status/stop` | destructive: can lose unsaved data |
 
-- The token needs `VM.Audit` and `VM.PowerMgmt` only. It is kept in the Keychain and is separate
-  from the Grafana token.
+- The token needs `VM.Audit`, `VM.PowerMgmt` and `VM.Snapshot`. It is kept in the Keychain and is
+  separate from the Grafana token.
 - Every action needs Face ID (or the device passcode) and a confirmation that names the guest.
 - Guests with a protected tag (`critical` by default, configurable) also need their name typed,
   with a warning that the phone may lose its own connection.
@@ -121,6 +121,13 @@ run. Proxmox enforces what the token may do and records each task in its own log
 - A host and a guest are matched by name. Two candidates mean no match, and the person can choose.
 - Guests are never deleted from the app: that needs more rights than `VM.PowerMgmt` and cannot be undone.
 - A guest's page shows the last hour, its hardware and its snapshots. `VM.Audit` is enough for that.
+- Before reboot, shut down or force stop, the app takes a snapshot first (toggleable, on by
+  default). A VM's snapshot carries its RAM (`vmstate=1`); a container's is files only. If the
+  snapshot fails, the power action is not sent. Snapshots are never restored or deleted from
+  the app. `VM.Snapshot` is checked separately, and a locked snapshot says so.
+- Silencing an alert mutes one instance, on all its labels, for 1 hour, 8 hours, until 8 am
+  tomorrow or until end of day. The Grafana token therefore needs Editor, not Viewer. A
+  silenced alert is still firing: the app badges it, it does not hide it.
 - The app asks Proxmox what the token may do. Buttons that are not allowed stay visible but locked,
   and lead to the exact commands that unlock them. Proxmox enforces it; the app never changes
   permissions itself.
