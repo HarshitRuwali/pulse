@@ -9,9 +9,10 @@ import { isObject, own, parseJson, str } from './json'
 import { memoryPercent } from './memory'
 import {
   jsonObject, parseAlertRules, parseDashboard, parseDatasourceList, parseFrontendSettings,
-  parseLabelValues, parseLoki, parsePromResponse, parseSearch, seriesName,
+  parseLabelValues, parseLoki, parsePromResponse, parseSearch, parseSilences, seriesName,
 } from './parsing'
-import type { ConnectionSettings, GrafanaAPI, HostSummary, Sample } from './types'
+import { buildSilence } from './silence'
+import type { AlertInstance, ConnectionSettings, GrafanaAPI, HostSummary, Sample, Silence } from './types'
 
 const TIMEOUT_MS = 15000
 
@@ -80,7 +81,7 @@ export function createGrafanaClient(
   const label = settings.hostLabel
 
   async function send(
-    path: string, method: 'GET' | 'POST', query: Item[], form: Item[] | undefined, signal?: AbortSignal,
+    path: string, method: 'GET' | 'POST' | 'DELETE', query: Item[], form: Item[] | undefined, signal?: AbortSignal, json?: unknown,
   ): Promise<string> {
     const base = settings.baseURL.replace(/[?#].*$/, '').replace(/\/+$/, '')
     if (!/^https?:\/\/[^/]/i.test(base)) throw new GrafanaError('badURL')
@@ -93,6 +94,9 @@ export function createGrafanaClient(
     if (form) {
       headers['Content-Type'] = 'application/x-www-form-urlencoded'
       request.body = formEncode(form)
+    } else if (json !== undefined) {
+      headers['Content-Type'] = 'application/json'
+      request.body = JSON.stringify(json)
     }
     const response = await exchange(transport, request, signal)
     if (response.status === 401 || response.status === 403) throw new GrafanaError('unauthorized')
@@ -306,6 +310,33 @@ export function createGrafanaClient(
         get(path, signal, [['health', 'error'], ['health', 'nodata']]),
       ])
       return parseAlertRules([active, broken])
+    },
+
+    async silences(signal) {
+      return parseSilences(await get('/api/v1/alertmanager', signal))
+    },
+
+    async silence(alert: AlertInstance, endsAt: number, signal?: AbortSignal): Promise<Silence> {
+      try {
+        const body = await send('/api/v1/alertmanager', 'POST', [], undefined, signal, buildSilence(alert, endsAt, Date.now()))
+        return parseSilences(body)[0] ?? { id: '', matchers: [], startsAt: Date.now(), endsAt, comment: 'from Pulse', createdBy: 'Pulse' }
+      } catch (error) {
+        if (error instanceof GrafanaError && error.kind === 'unauthorized') {
+          throw new Error('The Grafana token needs the Editor role to silence alerts. Give the same token Editor, then try again.')
+        }
+        throw error
+      }
+    },
+
+    async unsilence(id: string, signal?: AbortSignal): Promise<void> {
+      try {
+        await send(`/api/v1/alertmanager/${encode(id)}`, 'DELETE', [], undefined, signal)
+      } catch (error) {
+        if (error instanceof GrafanaError && error.kind === 'unauthorized') {
+          throw new Error('The Grafana token needs the Editor role to silence alerts. Give the same token Editor, then try again.')
+        }
+        throw error
+      }
     },
 
     async searchDashboards(query, signal) {

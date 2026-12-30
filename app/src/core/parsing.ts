@@ -7,7 +7,7 @@ import {
 } from './json'
 import type {
   AlertInstance, AlertState, Dashboard, DashboardRef, DatasourceRef, LogLine, Panel, PanelKind,
-  PanelTarget, Sample, Series, TemplateVariable, Threshold, TimePoint,
+  PanelTarget, Sample, Series, Silence, TemplateVariable, Threshold, TimePoint,
 } from './types'
 
 export type PromResult =
@@ -216,6 +216,28 @@ export function parseAlertRules(bodies: readonly string[]): AlertInstance[] {
     }
   }
   return [...found.values()].sort((a, b) => rank(a.state) - rank(b.state) || compareText(a.name, b.name))
+}
+
+/** Grafana's Alertmanager answer, in the shape both the proxy and Alertmanager use. */
+export function parseSilences(body: string): Silence[] {
+  const payload = parseJson(body)
+  const list = isObject(payload) && isObject(payload['data']) ? payload['data']['silences'] : undefined
+  if (!Array.isArray(list)) return []
+  const found: Silence[] = []
+  for (const entry of list) {
+    if (!isObject(entry)) continue
+    const id = str(entry['id'])
+    const startsAt = parseDate(str(entry['startsAt']) ?? '')
+    const endsAt = parseDate(str(entry['endsAt']) ?? '')
+    if (!id || startsAt === undefined || endsAt === undefined) continue
+    const matchers = objects(entry['matchers']).flatMap((m) => {
+      const name = str(m['name'])
+      const value = str(m['value'])
+      return name === undefined || value === undefined ? [] : [{ name, value, isRegex: m['isRegex'] === true }]
+    })
+    found.push({ id, matchers, startsAt, endsAt, comment: str(entry['comment']) ?? '', createdBy: str(entry['createdBy']) ?? '' })
+  }
+  return found
 }
 
 /**

@@ -34,6 +34,17 @@ export interface Series { name: string; labels: Record<string, string>; points: 
 export interface Sample { labels: Record<string, string>; value: number }
 
 export type AlertState = 'firing' | 'pending' | 'normal' | 'nodata' | 'error'
+export interface SilenceMatcher { name: string; value: string; isRegex: boolean }
+
+export interface Silence {
+  id: string
+  matchers: SilenceMatcher[]
+  startsAt: number
+  endsAt: number
+  comment: string
+  createdBy: string
+}
+
 export interface AlertInstance {
   /** Unique within one answer. */
   id: string
@@ -99,6 +110,10 @@ export interface GrafanaAPI {
   promLabelValues(label: string, match?: string, signal?: AbortSignal): Promise<string[]>
   lokiRange(query: string, start: number, end: number, limit: number, signal?: AbortSignal): Promise<LogLine[]>
   alerts(signal?: AbortSignal): Promise<AlertInstance[]>
+  /** All live silences. A Viewer token cannot silence: these need Editor. */
+  silences(signal?: AbortSignal): Promise<Silence[]>
+  silence(alert: AlertInstance, endsAt: number, signal?: AbortSignal): Promise<Silence>
+  unsilence(id: string, signal?: AbortSignal): Promise<void>
   searchDashboards(query?: string, signal?: AbortSignal): Promise<DashboardRef[]>
   dashboard(uid: string, signal?: AbortSignal): Promise<Dashboard>
 }

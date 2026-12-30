@@ -31,6 +31,8 @@ export function demoGrafana() {
   const all = machines()
   const log: string[] = []
   const extra: string[] = []
+  const silences: Record<string, unknown>[] = []
+  let silenceSerial = 0
   const alert = (name: string, state: string, labels: Record<string, string>, summary: string, minutes: number) => ({
     labels: { alertname: name, ...labels }, annotations: summary ? { summary, runbook_url: 'https://example.com/runbook' } : {},
     state, activeAt: new Date(Date.now() - minutes * 60_000).toISOString(), value: '',
@@ -98,6 +100,23 @@ export function demoGrafana() {
     }
     if (path === '/api/health') return json({ version: '13.4.0', database: 'ok' })
     if (request.headers['authorization'] !== `Bearer ${FAKE_GRAFANA_TOKEN}`) return json({ message: 'Unauthorized' }, 401)
+    if (path === '/api/v1/alertmanager' && request.method === 'GET') {
+      return ok({ silences })
+    }
+    if (path === '/api/v1/alertmanager' && request.method === 'POST') {
+      try {
+        const body = JSON.parse(request.body ?? '') as Record<string, unknown>
+        silences.push({ ...body, id: `sil-${++silenceSerial}` })
+      } catch { return json({ message: 'bad silence' }, 400) }
+      return ok({ silences })
+    }
+    const silencePath = /^\/api\/v1\/alertmanager\/([^/]+)$/.exec(path)
+    if (silencePath && request.method === 'DELETE') {
+      const index = silences.findIndex((s) => s['id'] === decodeURIComponent(silencePath[1] ?? ''))
+      if (index < 0) return json({ message: 'no such silence' }, 404)
+      silences.splice(index, 1)
+      return ok({ silences: [] })
+    }
     if (path === '/api/datasources') {
       return json([
         { uid: 'prom-main', name: 'Metrics', type: 'prometheus', isDefault: true },

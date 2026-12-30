@@ -199,3 +199,32 @@ describe('hosts', () => {
     expect(requests.length).toBe(0)
   })
 })
+
+describe('silences', () => {
+  const alert = { id: 'x', name: 'HostDown', state: 'firing' as const, labels: { alertname: 'HostDown', host: 'host-c' }, annotations: {} }
+  const endsAt = 1_800_000_000_000
+  const stored = JSON.stringify({ status: 'success', data: { silences: [{ id: 'sil-1', matchers: [{ name: 'host', value: 'host-c', isRegex: false }], startsAt: '2026-12-23T12:00:00Z', endsAt: '2026-12-23T13:00:00Z', comment: 'from Pulse', createdBy: 'Pulse' }] } })
+
+  test('create, list and delete use the Alertmanager proxy with JSON', async () => {
+    const { client, requests } = stub((r) => r.method === 'DELETE' ? [200, '{"status":"success","data":{"silences":[]}}'] : [200, stored])
+    const made = await client.silence(alert, endsAt)
+    expect(made.id).toBe('sil-1')
+    const post = requests[0]!
+    expect(post.method).toBe('POST')
+    expect(post.url.endsWith('/api/v1/alertmanager')).toBe(true)
+    expect(post.headers['Content-Type']).toBe('application/json')
+    const body = JSON.parse(post.body ?? '{}') as { matchers: unknown[]; endsAt: string }
+    expect(body.matchers).toEqual([{ name: 'alertname', value: 'HostDown', isRegex: false }, { name: 'host', value: 'host-c', isRegex: false }])
+    expect(body.endsAt).toBe(new Date(endsAt).toISOString())
+    expect((await client.silences()).map((s) => s.id)).toEqual(['sil-1'])
+    await client.unsilence('sil-1')
+    expect(requests.at(-1)?.method).toBe('DELETE')
+    expect(requests.at(-1)?.url.endsWith('/api/v1/alertmanager/sil-1')).toBe(true)
+  })
+
+  test('a refused token says Editor, not Viewer', async () => {
+    const { client } = stub(() => [403, '{}'])
+    await expect(client.silence(alert, endsAt)).rejects.toThrow('Editor')
+    await expect(client.unsilence('sil-1')).rejects.toThrow('Editor')
+  })
+})

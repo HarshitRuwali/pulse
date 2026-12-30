@@ -32,3 +32,13 @@ test('reads a fleet over HTTP', async () => {
 test('a wrong token is refused', () => {
   expect(client('nope').checkConnection()).rejects.toThrow()
 })
+test('silences round trip over HTTP', async () => {
+  const api = client()
+  const [alert] = await api.alerts()
+  expect(await api.silences()).toEqual([])
+  const made = await api.silence(alert!, Date.now() + 3_600_000)
+  expect(made.id).toBeTruthy()
+  expect((await api.silences()).map((s) => s.id)).toEqual([made.id])
+  await api.unsilence(made.id)
+  expect(await api.silences()).toEqual([])
+})

@@ -8,7 +8,7 @@ export function serve(port: number, answer: (request: DemoRequest) => HttpRespon
     port,
     async fetch(request) {
       const { status, body } = answer({
-        method: request.method === 'POST' ? 'POST' : 'GET',
+        method: (['GET', 'POST', 'DELETE'].includes(request.method) ? request.method : 'GET') as DemoRequest['method'],
         url: request.url,
         headers: Object.fromEntries(request.headers),
         body: await request.text(),
