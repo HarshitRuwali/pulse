@@ -232,6 +232,35 @@ describe('actions', () => {
   })
 })
 
+describe('snapshots', () => {
+  const snapshotUPID = upidOf('snapshot', 100)
+  const servingSnap = (status: string, post: Handler = () => ok(snapshotUPID), over: Record<string, unknown> = {}): Handler =>
+    (request) => (request.method === 'POST' ? post(request) : ok(current(status, over)))
+
+  test('a VM snapshot carries its RAM, a container does not', async () => {
+    const { session, posts } = open(servingSnap('running'))
+    await session.snapshot!(guest(), 'pulse-20261223-1200')
+    expect(posts()[0]?.url).toEndWith('/nodes/node-a/qemu/100/snapshot')
+    expect(posts()[0]?.body).toBe('name=pulse-20261223-1200&description=Taken%20by%20Pulse&vmstate=1')
+    const lxc = open(servingSnap('running', () => ok(upidOf('snapshot', 101)), { name: 'host-b' }))
+    await lxc.session.snapshot!(guest({ id: 'node-a/lxc/101', name: 'host-b' }), 'pulse-20261223-1200')
+    expect(lxc.posts()[0]?.body).toBe('name=pulse-20261223-1200&description=Taken%20by%20Pulse')
+  })
+
+  test('refused before anything is sent', async () => {
+    const { session, posts } = open(servingSnap('running'))
+    expect(await messageOf(session.snapshot!(guest({ canSnapshot: false }), 'pulse-1'))).toContain('Nothing was sent')
+    expect(await messageOf(session.snapshot!(guest(), 'bad name'))).toContain('Nothing was sent')
+    expect(posts()).toHaveLength(0)
+  })
+
+  test('a changed name or an unknown state stops it', async () => {
+    const { session, posts } = open(servingSnap('running', () => ok(snapshotUPID)))
+    expect(await messageOf(session.snapshot!(guest({ name: 'other' }), 'pulse-1'))).toContain('Nothing was sent')
+    expect(posts()).toHaveLength(0)
+  })
+})
+
 describe('tasks', () => {
   async function poll(task: HttpResponse, upid = UPID, rows: unknown[] = []) {
     const { session, requests } = open((r) => {

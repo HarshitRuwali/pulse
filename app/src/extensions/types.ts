@@ -46,6 +46,8 @@ export interface Resource {
   isProtected: boolean
   /** The token may look at it but not change it. Its actions are then shown locked. */
   isViewOnly: boolean
+  /** The token may take snapshots of it. Unset when that could not be told: Proxmox decides. */
+  canSnapshot?: boolean
   /** Only while it runs, and only when the other system reports it. */
   usage?: { cpuPercent: number; memoryPercent: number; uptimeSeconds: number; cores: number }
 }
@@ -115,6 +117,8 @@ export interface ExtensionSession {
   actions(resource: Resource): ResourceAction[]
   /** Refuses a resource that is view only. */
   run(resource: Resource, actionId: string): Promise<TaskHandle>
+  /** Takes a snapshot, and follows it like a power action. */
+  snapshot?(resource: Resource, name: string): Promise<TaskHandle>
   inspect?(resource: Resource, signal?: AbortSignal): Promise<Insight>
   unlock?(resource?: Resource): Unlock
   /** Only when the extension provides triage. */

@@ -15,6 +15,7 @@ interface Guest {
   tags: string
   template?: 1
   shutdownFails?: true
+  taken?: string[]
 }
 interface Task { done: number; exit: string; apply: () => void }
 
@@ -65,7 +66,7 @@ export function demoProxmox(taskMs = 2000, onChange: (name: string, isRunning: b
   const data = (value: unknown) => json({ data: value })
   const fail = (status: number, message: string) => json({ data: null, message }, status)
 
-  function route(method: string, rawPath: string, auth: string | undefined): HttpResponse {
+  function route(method: string, rawPath: string, auth: string | undefined, body?: string): HttpResponse {
     if (auth !== `PVEAPIToken=${FAKE_TOKEN_ID}=${FAKE_TOKEN_SECRET}`) return { status: 401, body: '' }
     const path = rawPath.replace(/^\/api2\/json/, '')
     if (method === 'GET' && path === '/version') return data({ version: '9.0.0', release: '9.0' })
@@ -79,8 +80,26 @@ export function demoProxmox(taskMs = 2000, onChange: (name: string, isRunning: b
 
     if (method === 'GET' && path === '/access/permissions') {
       return data(viewOnly
-        ? { '/vms': { 'VM.Audit': 1 }, '/vms/100': { 'VM.Audit': 1, 'VM.PowerMgmt': 1 } }
-        : { '/vms': { 'VM.Audit': 1, 'VM.PowerMgmt': 1 } })
+        ? { '/vms': { 'VM.Audit': 1 }, '/vms/100': { 'VM.Audit': 1, 'VM.PowerMgmt': 1, 'VM.Snapshot': 1 } }
+        : { '/vms': { 'VM.Audit': 1, 'VM.PowerMgmt': 1, 'VM.Snapshot': 1 } })
+    }
+
+    const snapPath = /^\/nodes\/node-a\/(qemu|lxc)\/(\d+)\/snapshot$/.exec(path)
+    const snapGuest = all.find((g) => g.type === snapPath?.[1] && g.vmid === Number(snapPath?.[2]))
+    if (snapPath && snapGuest) {
+      if (method === 'POST') {
+        const form = new Map((body ?? '').split('&').filter(Boolean).map((pair) => {
+          const [k, v] = pair.split('=', 2)
+          return [decodeURIComponent(k ?? ''), decodeURIComponent(v ?? '')] as const
+        }))
+        const name = form.get('name')
+        if (!name) return fail(400, 'no name')
+        const hex = (++serial).toString(16).padStart(8, '0').toUpperCase()
+        const upid = `UPID:${NODE}:${hex}:${hex}:${hex}:snapshot:${snapGuest.vmid}:${FAKE_TOKEN_ID}:`
+        tasks.set(upid, { done: Date.now() + taskMs, exit: 'OK', apply: () => { snapGuest.taken = [...(snapGuest.taken ?? []), name] } })
+        return data(upid)
+      }
+      return data(describe(snapGuest, 'snapshot'))
     }
 
     const taskPath = /^\/nodes\/node-a\/tasks\/([^/]+)\/status$/.exec(path)
@@ -136,7 +155,8 @@ export function demoProxmox(taskMs = 2000, onChange: (name: string, isRunning: b
       })
     }
     if (what === 'snapshot') {
-      return [{ name: 'before-upgrade', snaptime: now - 6 * 86_400 }, { name: 'current', digest: 'x', running: 1 }]
+      const taken = (guest.taken ?? []).map((name, i) => ({ name, snaptime: now - 60 * (i + 1) }))
+      return [...taken, { name: 'before-upgrade', snaptime: now - 6 * 86_400 }, { name: 'current', digest: 'x', running: 1 }]
     }
     return guest.type === 'qemu'
       ? { name: guest.name, ostype: 'l26', cores: 4, sockets: 1, memory: '4096', onboot: 1, scsi0: `local-lvm:vm-${guest.vmid}-disk-0,size=64G`, ide2: 'none,media=cdrom', net0: 'virtio=02:00:00:00:00:01,bridge=vmbr0,tag=20' }
@@ -147,7 +167,7 @@ export function demoProxmox(taskMs = 2000, onChange: (name: string, isRunning: b
     answer(request: DemoRequest): HttpResponse {
       const { rawPath } = splitURL(request.url)
       settle()
-      const response = route(request.method, rawPath, request.headers['authorization'])
+      const response = route(request.method, rawPath, request.headers['authorization'], request.body)
       log.push({ time: Date.now(), method: request.method, path: request.url.replace(/^[a-z]+:\/\/[^/]*/i, ''), status: response.status })
       return response
     },

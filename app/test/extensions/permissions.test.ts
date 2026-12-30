@@ -17,6 +17,14 @@ async function controllable(permissions: unknown, status = 200): Promise<string[
 const look = { 'VM.Audit': 1 }
 const control = { 'VM.Audit': 1, 'VM.PowerMgmt': 1 }
 
+test('snapshots need VM.Snapshot, on their own', async () => {
+  const transport: Transport = async ({ url }) => (url.endsWith('/access/permissions')
+    ? { status: 200, body: JSON.stringify({ data: { '/vms': { 'VM.Audit': 1, 'VM.PowerMgmt': 1 } } }) }
+    : { status: 200, body: JSON.stringify({ data: [guest(100)] }) })
+  const session = proxmox.open({ baseURL: 'https://proxmox.example.com', tokenId: 'a@pve!b', tokenSecret: '1-2' }, transport)
+  expect((await session.resources())[0]?.canSnapshot).toBe(false)
+  expect(session.unlock?.().commands[0]?.text).toContain('VM.Snapshot')
+})
 test('the closest path decides', async () => {
   expect(await controllable({ '/vms': look })).toEqual([])
   expect(await controllable({ '/vms': control })).toEqual(['g100', 'g101'])

@@ -162,13 +162,16 @@ function open(values: Record<string, string>, transport: Transport): ExtensionSe
     return new Error(`${message}${quoted}${unsure ? ` ${CHECK_FIRST}` : ''}`)
   }
 
-  async function call(method: Method, path: string, signal?: AbortSignal): Promise<unknown> {
+  async function call(method: Method, path: string, signal?: AbortSignal, params?: Record<string, string>): Promise<unknown> {
     let response: HttpResponse
     try {
+      const headers: Record<string, string> = { Authorization: `PVEAPIToken=${tokenId}=${secret}`, Accept: 'application/json' }
+      if (params) headers['Content-Type'] = 'application/x-www-form-urlencoded'
       response = await transport({
         method,
         url: `${base}/api2/json${path}`,
-        headers: { Authorization: `PVEAPIToken=${tokenId}=${secret}`, Accept: 'application/json' },
+        headers,
+        ...(params ? { body: Object.entries(params).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&') } : {}),
         ...(signal ? { signal } : {}),
       })
     } catch (error) {
@@ -189,7 +192,7 @@ function open(values: Record<string, string>, transport: Transport): ExtensionSe
    * Whether the token may change a guest's power state. Only a hint for the
    * buttons: Proxmox decides. So when this cannot be told, the answer is yes.
    */
-  async function powerCheck(signal?: AbortSignal): Promise<(vmid: number) => boolean> {
+  async function privilegeCheck(privilege: 'VM.PowerMgmt' | 'VM.Snapshot', signal?: AbortSignal): Promise<(vmid: number) => boolean> {
     let map: Record<string, unknown> | undefined
     try {
       map = record(await call('GET', '/access/permissions', signal))
@@ -201,14 +204,18 @@ function open(values: Record<string, string>, transport: Transport): ExtensionSe
     // The longest path wins. The value says whether a permission reaches the paths below.
     return (vmid) => {
       const own = record(paths[`/vms/${vmid}`])
-      if (own) return 'VM.PowerMgmt' in own
+      if (own) return privilege in own
       const above = record(paths['/vms']) ?? record(paths['/'])
-      return Boolean(above?.['VM.PowerMgmt'])
+      return Boolean(above?.[privilege])
     }
   }
 
   async function list(signal?: AbortSignal): Promise<Resource[]> {
-    const [data, mayControl] = await Promise.all([call('GET', '/cluster/resources?type=vm', signal), powerCheck(signal)])
+    const [data, mayControl, maySnapshot] = await Promise.all([
+      call('GET', '/cluster/resources?type=vm', signal),
+      privilegeCheck('VM.PowerMgmt', signal),
+      privilegeCheck('VM.Snapshot', signal),
+    ])
     if (!Array.isArray(data)) throw new Error('Proxmox sent an answer that could not be read.')
     const found: Resource[] = []
     for (const item of data) {
@@ -227,6 +234,7 @@ function open(values: Record<string, string>, transport: Transport): ExtensionSe
         tags,
         isProtected: isProtected(tags),
         isViewOnly: !mayControl(vmid),
+        canSnapshot: maySnapshot(vmid),
         ...usageOf(entry),
       })
     }
@@ -302,7 +310,7 @@ function open(values: Record<string, string>, transport: Transport): ExtensionSe
       const grant = (title: string, path: string) => ({
         title,
         text: [
-          'pveum role add PulseOperator --privs "VM.Audit VM.PowerMgmt"',
+          'pveum role add PulseOperator --privs "VM.Audit VM.PowerMgmt VM.Snapshot" || pveum role modify PulseOperator --privs "VM.Audit VM.PowerMgmt VM.Snapshot"',
           `pveum acl modify ${path} --tokens ${quoted(tokenId)} --roles PulseOperator`,
         ].join('\n'),
         // A token never gets more than its user has. root@pam always has everything. For anyone
@@ -320,7 +328,34 @@ function open(values: Record<string, string>, transport: Transport): ExtensionSe
           ...(resource ? [grant(`only ${resource.name}`, `/vms/${parseID(resource.id).vmid}`)] : []),
           grant('every machine', '/vms'),
         ],
-        note: `The first line may say that the role exists. That is fine. A machine with a permission entry of its own stays as it is and needs its own command. Before you unlock everything, give the tag “${protectedTags[0] ?? 'critical'}” to the machines your phone needs to reach your network, such as the router, DNS and VPN: Pulse then asks for their name first.`,
+        note: `The first line adds the role, or updates it if it already exists. A machine with a permission entry of its own stays as it is and needs its own command. Before you unlock everything, give the tag “${protectedTags[0] ?? 'critical'}” to the machines your phone needs to reach your network, such as the router, DNS and VPN: Pulse then asks for their name first.`,
+      }
+    },
+
+    async snapshot(resource, name) {
+      const guest = parseID(resource.id)
+      const label = `${resource.name} (${detailOf(guest.type, guest.vmid)})`
+      if (resource.canSnapshot === false) throw new Error(`Nothing was sent: the token may only look at ${label}, not take snapshots of it.`)
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) throw new Error(`Nothing was sent: “${name}” is not a Proxmox snapshot name.`)
+      if (busy.has(resource.id)) throw new Error(`An action for ${label} is already being sent.`)
+      busy.add(resource.id)
+      try {
+        const current = record(await call('GET', `${guestPath(guest)}/status/current`))
+        if (!current) throw new Error('Proxmox sent an answer that could not be read.')
+        const currentName = text(current['name']) ?? detailOf(guest.type, guest.vmid)
+        if (currentName !== resource.name) {
+          throw new Error(`Nothing was sent: ${detailOf(guest.type, guest.vmid)} is now named ${currentName}, not ${resource.name}. Refresh and try again.`)
+        }
+        if (current['template'] === 1 || current['template'] === true) throw new Error(`Nothing was sent: ${label} is now a template.`)
+        if (toStatus(current['status']) === 'unknown') throw new Error(`Nothing was sent: ${label} is in an unknown state.`)
+        // Containers have no memory to capture; a VM's snapshot carries its RAM.
+        const params: Record<string, string> = { name, description: 'Taken by Pulse' }
+        if (guest.type === 'qemu') params['vmstate'] = '1'
+        const upid = await call('POST', `${guestPath(guest)}/snapshot`, undefined, params)
+        if (typeof upid !== 'string' || !UPID.test(upid)) throw new Error(`Proxmox did not return a task to follow. ${CHECK_FIRST}`)
+        return { id: upid, poll: (signal?: AbortSignal) => taskState(upid, signal) }
+      } finally {
+        busy.delete(resource.id)
       }
     },
 
@@ -369,7 +404,7 @@ export const proxmox: Extension = {
   provides: 'controls',
   fields: [
     { key: 'baseURL', label: 'Address', placeholder: 'https://proxmox.example.com:8006', help: 'Proxmox signs its own certificate by default. Install its CA on this phone and trust it first, or use a name with a trusted certificate.', secret: false, required: true },
-    { key: 'tokenId', label: 'Token ID', placeholder: 'user@realm!name', help: 'The token needs VM.Audit and VM.PowerMgmt.', secret: false, required: true },
+    { key: 'tokenId', label: 'Token ID', placeholder: 'user@realm!name', help: 'The token needs VM.Audit, VM.PowerMgmt and VM.Snapshot.', secret: false, required: true },
     { key: 'tokenSecret', label: 'Token secret', secret: true, required: true },
     { key: 'protectedTags', label: 'Protected tags', help: 'Guests with one of these tags also need their name typed.', secret: false, required: false, defaultValue: 'critical' },
   ],
