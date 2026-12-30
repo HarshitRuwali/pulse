@@ -1,4 +1,4 @@
-import { nativeView, phone } from './native'
+import { nativeView, network, phone } from './native'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { act } from 'react'
 import { create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer'
@@ -14,7 +14,15 @@ const hermes = startFakeHermes({ port: 0, answerMs: 250 })
 const helper = startFakeHelper({ port: 0, jobMs: 30, machine: 'host-b' })
 let ui: ReactTestRenderer
 
-const settle = (ms = 60) => act(async () => { await new Promise((resolve) => { setTimeout(resolve, ms) }) })
+const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms) })
+/** Waits for the answers the app asked for, at most 60 ms. With `ms`, waits exactly that long. */
+const settle = async (ms?: number) => {
+  if (ms !== undefined) { await act(() => sleep(ms)); return }
+  const end = performance.now() + 60
+  // Drawing an answer can ask the next question, so look again after each round.
+  do await act(async () => { do await sleep(1); while (network.open > 0 && performance.now() < end) })
+  while (network.open > 0 && performance.now() < end)
+}
 /** The page on top. */
 const page = (): ReactTestInstance => ui.root.findAll((n) => (n.type as unknown) === 'screen-host').at(-1) as ReactTestInstance
 const all = (type: string) => page().findAll((n) => (n.type as unknown) === type)
@@ -27,7 +35,7 @@ const button = (label: string) => {
 const press = async (label: string, ms?: number) => { await act(async () => { button(label).props['onActivate']() }); await settle(ms) }
 const type = (label: string, text: string) => act(async () => { all('NativeTextField').find((n) => n.props['label'] === label)?.props['onChange'](text) })
 const until = async (what: string, ms = 4000) => {
-  for (let waited = 0; waited < ms; waited += 50) { if (texts().includes(what)) return; await settle(50) }
+  for (let waited = 0; waited < ms; waited += 10) { if (texts().includes(what)) return; await settle(10) }
   throw new Error(`Never showed "${what}". It shows:\n${texts()}`)
 }
 
@@ -144,7 +152,7 @@ test('leaving during Face ID sends nothing', async () => {
   expect(sent('/101/status/')).toBe(0); await press('Back')
 })
 test('a running action is shown and cannot be sent again after leaving', async () => {
-  proxmox.setTaskMs(2500)
+  proxmox.setTaskMs(1200)
   await act_('host-b', 'Reboot'); await press('hold to reboot'); await until('in progress'); await press('Back')
   await until('in progress'); expect(() => button('Reboot')).toThrow(); expect(() => button('Force stop')).toThrow()
   await until('done', 9000); expect(sent('/101/status/reboot')).toBe(1); await until('running'); button('Force stop')
