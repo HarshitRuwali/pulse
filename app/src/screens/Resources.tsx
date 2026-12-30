@@ -15,7 +15,7 @@ import { Card, Divider, Empty, Field, Loading, Notice, Page, Row, Section } from
 import { Body, Figure } from '../ui/text'
 import { useTheme } from '../ui/theme'
 import { VitalsCard } from '../ui/vitals'
-import { ControlPanel, isHosted, machineOf, ResourceList, useResources, useSaves, type Control } from './Controls'
+import { ControlPanel, isHosted, machineOf, ResourceList, snapshotName, useResources, useSaves, type Control } from './Controls'
 import { useNav } from './routes'
 
 /** On Fleet: the way to everything an extension can act on. */
@@ -119,11 +119,25 @@ export function ResourcePage({ route }: { route: { params: { extensionId: string
 /** What the other system knows about it: the last hour, its hardware and its snapshots. */
 function Details({ extensionId, resource }: { extensionId: string; resource: Resource }) {
   const saves = useSaves(extensionId)
+  const [taking, setTaking] = useState(false)
+  const [problem, setProblem] = useState<string>()
   const found = useLoad(saves === undefined ? undefined : `inspect:${extensionId}:${saves}:${resource.id}`, async (_api, signal) => {
     const session = store.session(extensionId)
     if (!session?.inspect) throw new Error('Its settings no longer work. Open Settings and connect it again.')
     return session.inspect(resource, signal)
   })
+  const takeSnapshot = async () => {
+    const session = store.session(extensionId)
+    if (!session?.snapshot || taking) return
+    setTaking(true); setProblem(undefined)
+    try {
+      const handle = await session.snapshot(resource, snapshotName(Date.now()))
+      const state = await handle.poll()
+      if (state.state !== 'succeeded') throw new Error(state.state === 'failed' ? state.message : 'The snapshot did not finish. Check the machine before taking another.')
+      found.reload()
+    } catch (error) { setProblem(error instanceof Error ? error.message : String(error)) }
+    finally { setTaking(false) }
+  }
   const { from = 0, to = 0, charts = [], facts = [], snapshots = [], problems = [] } = found.data ?? {}
   return (
     <View layout={{ gap: 18 }}>
@@ -153,18 +167,22 @@ function Details({ extensionId, resource }: { extensionId: string; resource: Res
           </Card>
         </Section>
       ) : undefined}
-      {snapshots.length > 0 ? (
-        <Section title="snapshots" detail={String(snapshots.length)}>
-          <Card padding={0}>
-            {snapshots.map((s, i) => (
-              <View key={s.name}>
-                {i > 0 ? <Divider /> : undefined}
-                <Row title={s.name} value={s.at === undefined ? '' : clock(s.at, Infinity)} />
-              </View>
-            ))}
-          </Card>
-        </Section>
-      ) : undefined}
+      <Section title="snapshots" detail={snapshots.length > 0 ? String(snapshots.length) : undefined}>
+        <Card padding={0}>
+          {store.session(extensionId)?.snapshot ? (
+            <Row title={resource.canSnapshot === false ? 'Take a snapshot, locked' : taking ? 'Taking a snapshot...' : 'Take a snapshot'}
+              subtitle={resource.canSnapshot === false ? 'The token may only look. See how to unlock it.' : 'With its RAM for a VM, files only for a container.'}
+              onPress={() => { void takeSnapshot() }} />
+          ) : undefined}
+          {snapshots.map((s, i) => (
+            <View key={s.name}>
+              {(store.session(extensionId)?.snapshot !== undefined || i > 0) ? <Divider /> : undefined}
+              <Row title={s.name} value={s.at === undefined ? '' : clock(s.at, Infinity)} />
+            </View>
+          ))}
+        </Card>
+        {problem ? <Notice tone="red" message={problem} /> : undefined}
+      </Section>
     </View>
   )
 }

@@ -18,14 +18,14 @@ import { useNav } from './routes'
 const board = new ActivityBoard()
 
 /** Sends an action and writes down what came of it, also after its page is gone. */
-async function perform(key: string, extensionId: string, session: ExtensionSession, resource: Resource, action: ResourceAction): Promise<Outcome> {
+async function performTask(key: string, extensionId: string, session: ExtensionSession, resource: Resource, title: string, send: () => Promise<import('../extensions/types').TaskHandle>): Promise<Outcome> {
   const entry = store.recordAction({
     via: extensionById(extensionId)?.name ?? extensionId,
     target: resource.host === undefined ? resource.name : `${resource.name} on ${resource.host}`,
-    action: action.title,
+    action: title,
   })
   try {
-    const outcome = await board.start(key, action.title, () => session.run(resource, action.id))
+    const outcome = await board.start(key, title, send)
     store.finishAction(entry, outcome.kind, outcome.kind === 'succeeded' ? undefined : outcome.message)
     return outcome
   } catch (error) {
@@ -37,6 +37,17 @@ async function perform(key: string, extensionId: string, session: ExtensionSessi
     // Whatever came of it, what Grafana said before no longer counts.
     expireAnswers()
   }
+}
+
+async function perform(key: string, extensionId: string, session: ExtensionSession, resource: Resource, action: ResourceAction): Promise<Outcome> {
+  return performTask(key, extensionId, session, resource, action.title, () => session.run(resource, action.id))
+}
+
+/** A name that says when it was taken, in the phone's local time. */
+export function snapshotName(now: number): string {
+  const date = new Date(now)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `pulse-${date.getFullYear()}${two(date.getMonth() + 1)}${two(date.getDate())}-${two(date.getHours())}${two(date.getMinutes())}`
 }
 
 function useActivity(key: string) {
@@ -334,6 +345,10 @@ export function ActionPage({ route }: { route: { params: ActionParams } }) {
   const [stage, setStage] = useState<Stage>({ kind: 'ready' })
   const [problem, setProblem] = useState<string>()
   const [typed, setTyped] = useState('')
+  // A snapshot first only makes sense before a machine is taken off, not before it is started.
+  const offersSnapshot = session.snapshot !== undefined && ['reboot', 'shutdown', 'stop'].includes(action.id)
+  const [snapshotFirst, setSnapshotFirst] = useState(true)
+  const snapshotLocked = resource.canSnapshot === false
   const isBusy = useRef(false)
   const isHere = useRef(true)
   useEffect(() => { isHere.current = true; return () => { isHere.current = false } }, [])
@@ -366,6 +381,15 @@ export function ActionPage({ route }: { route: { params: ActionParams } }) {
         throw new Error('The connection was changed since this page opened. Nothing was sent. Go back and open the machine again.')
       }
       setStage({ kind: 'sent' })
+      if (offersSnapshot && snapshotFirst && !snapshotLocked && session.snapshot) {
+        const taken = await performTask(key, extensionId, session, resource, 'Snapshot', () => session.snapshot!(resource, snapshotName(Date.now())))
+        // Leaving during the snapshot does not cancel the action, as with the action itself.
+        if (taken.kind !== 'succeeded') {
+          kit.haptic('error')
+          setStage({ kind: 'done', outcome: taken })
+          return
+        }
+      }
       const outcome = await perform(key, extensionId, session, resource, action)
       if (!isHere.current) return
       kit.haptic(outcome.kind === 'succeeded' ? 'success' : 'error')
@@ -381,7 +405,7 @@ export function ActionPage({ route }: { route: { params: ActionParams } }) {
   }
 
   const progress = stage.kind === 'checking' ? 'waiting for face id...'
-    : activity?.stage === 'following' ? `${action.title}: in progress...` : 'sending...'
+    : activity?.stage === 'following' ? `${activity.title}: in progress...` : 'sending...'
   return (
     <Page title={action.title} onBack={() => { nav.goBack() }}>
       <Card gap={10}>
@@ -402,6 +426,10 @@ export function ActionPage({ route }: { route: { params: ActionParams } }) {
         </Card>
       ) : stage.kind === 'ready' ? (
         <View layout={{ gap: 14 }}>
+          {offersSnapshot ? (
+            <Row title="Take a snapshot first" subtitle={snapshotLocked ? 'Locked: the token cannot take snapshots.' : `As ${snapshotName(Date.now())}, before anything stops.`}
+              isSelected={snapshotFirst && !snapshotLocked} onPress={() => { if (!snapshotLocked) setSnapshotFirst((on) => !on) }} />
+          ) : undefined}
           {resource.isProtected ? (
             <Field title={`Type ${resource.name} to unlock`} label={`Type ${resource.name} to unlock`} placeholder={resource.name} onChange={setTyped} />
           ) : undefined}

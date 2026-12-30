@@ -150,6 +150,22 @@ test('reboot is sent once and its real result is shown', async () => {
   // What Grafana said before the reboot no longer counts.
   const before = (await asked()).length; await press('Back'); await settle(200); expect((await asked()).length).toBe(before + 3); await press('Back')
 })
+test('a reboot takes a snapshot first, and turning it off sends only the reboot', async () => {
+  const before = proxmox.log.length
+  try { await press('Reboot') } catch { await act_('host-a', 'Reboot') }
+  await until('Take a snapshot first')
+  await press('hold to reboot'); await until('done.', 8000)
+  const posts = proxmox.log.slice(before).filter((l) => l.method === 'POST')
+  expect(posts[0]?.path).toContain('/snapshot'); expect(posts[1]?.path).toContain('/status/reboot')
+  await press('Back')
+  const snapshots = proxmox.log.filter((l) => l.method === 'POST' && l.path.includes('/snapshot')).length
+  await press('Reboot'); await until('Take a snapshot first'); await press('Take a snapshot first')
+  await press('hold to reboot'); await until('done.', 8000)
+  expect(proxmox.log.filter((l) => l.method === 'POST' && l.path.includes('/snapshot')).length).toBe(snapshots)
+  await press('Back'); await settle(200)
+  try { await press('Back') } catch { /* already on Fleet */ }
+  try { await press('fleet') } catch { /* already on Fleet */ }
+})
 test('an alert has the buttons of the machine it is about', async () => {
   const before = proxmox.log.filter((l) => l.method === 'POST').length
   await press('alerts'); await press('MemoryAlmostFull'); await until('Force stop'); button('Shut down'); button('Open host-stuck')
@@ -183,7 +199,7 @@ test('leaving during Face ID sends nothing', async () => {
   await act_('host-b', 'Reboot')
   let answer = (_: 'ok') => {}; phone.ask = new Promise((resolve) => { answer = resolve })
   await press('hold to reboot'); await press('Back'); await act(async () => { answer('ok') }); await settle(200); phone.ask = undefined
-  expect(sent('/101/status/')).toBe(0); await press('Back')
+  expect(sent('/101/status/')).toBe(0); await press('Back'); await settle(200)
 })
 test('a running action is shown and cannot be sent again after leaving', async () => {
   proxmox.setTaskMs(1200)
