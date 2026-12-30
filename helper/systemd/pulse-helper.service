@@ -1,0 +1,47 @@
+# The network side of pulse-helper: no privileges, runs no commands.
+[Unit]
+Description=Pulse service helper (network side)
+Wants=network-online.target pulse-helper-restarter.service
+After=network-online.target tailscaled.service pulse-helper-restarter.service
+# A tailnet address can appear late at boot, so keep trying.
+StartLimitIntervalSec=0
+
+[Service]
+User=pulse-helper
+Group=pulse-helper
+ExecStart=/usr/bin/python3 -I /usr/local/bin/pulse-helper serve
+Restart=on-failure
+RestartSec=5
+SyslogIdentifier=pulse-helper
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+# These need mount namespaces. An LXC container needs features: nesting=1 for them.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+TasksMax=64
+MemoryMax=128M
+CPUQuota=50%
+LimitNOFILE=256
+
+[Install]
+WantedBy=multi-user.target

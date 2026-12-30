@@ -1,9 +1,27 @@
 # Pulse
 
-A native iPhone app for reading a homelab's Grafana: fleet health, per-host charts,
-firing alerts, your existing dashboards drawn natively, and logs. Read-only.
+An iPhone app for the machines you watch with Grafana: fleet health, charts for each host, alerts,
+your existing dashboards drawn natively, logs, and home screen widgets. Extensions add things to do
+about what you see:
 
-Why, what and what next: [docs/PRD.md](docs/PRD.md).
+| Extension | What it adds |
+|---|---|
+| Proxmox VE | Start, reboot, shut down and force stop VMs and containers |
+| Services | Restart systemd units and Docker containers you listed, through a [small helper](helper/README.md) |
+| Hermes | Ask your own agent why an alert fires and how to fix it |
+
+There is no account and no server in between: the phone talks to your own systems, with tokens kept
+in its Keychain. "Look around with example data" shows the whole app without any server.
+
+- The app: [app/](app/README.md), built with NitroUI. Start there to build, test or connect it.
+- What it does and why: [docs/PRD.md](docs/PRD.md).
+
+Pulse is not affiliated with Grafana Labs or Proxmox Server Solutions.
+
+# The earlier SwiftUI app
+
+The rest of this page is about the version in `Pulse/`: Grafana only, read-only, and kept until the
+app above has replaced it.
 
 ## Requirements
 

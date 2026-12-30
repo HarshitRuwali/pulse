@@ -1,0 +1,5 @@
+{"status":"success","data":{"resultType":"matrix","result":[
+  {"metric":{"host":"host-a"},"values":[[1700000000,"1.5"],[1700000060,"+Inf"],[1700000120,"2.5"]]},
+  {"metric":{"host":"host-b","device":"eth0"},"values":[[1700000000,"3"]]},
+  {"metric":{"host":"host-b","device":"eth1"},"values":[[1700000000,"4"]]}
+]}}
