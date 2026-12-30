@@ -52,3 +52,7 @@ example `tailscale serve`, or a reverse proxy whose CA the phone trusts).
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/); the
   `commit-msg` hook enforces it.
 - Read-only until the v2 design in the PRD is agreed.
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE). Bundled fonts keep their own licenses, next to the font files.
