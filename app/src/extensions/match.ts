@@ -5,6 +5,31 @@ import type { Resource } from './types'
 
 const normal = (name: string) => name.trim().toLowerCase().replace(/\.$/, '')
 
+interface Named { resource: Resource; name: string }
+interface Index { byName: Map<string, Resource[]>; byLabel: Map<string, Named[]> }
+// Fleet looks up every host each time it is drawn, so the names are read once per list.
+// A list is never changed after it was read; a new answer is a new list.
+const indexes = new WeakMap<readonly Resource[], Index>()
+
+function indexOf(resources: readonly Resource[]): Index {
+  const known = indexes.get(resources)
+  if (known) return known
+  const index: Index = { byName: new Map(), byLabel: new Map() }
+  const add = <T>(map: Map<string, T[]>, key: string, item: T) => {
+    const list = map.get(key)
+    if (list) list.push(item)
+    else map.set(key, [item])
+  }
+  for (const resource of resources) {
+    const name = normal(resource.name)
+    add(index.byName, name, resource)
+    const label = firstLabel(name)
+    if (label !== undefined) add(index.byLabel, label, { resource, name })
+  }
+  indexes.set(resources, index)
+  return index
+}
+
 /**
  * `overrides` maps a host name to a resource id chosen by hand. An empty string
  * or null means the host has no resource.
@@ -19,16 +44,14 @@ export function matchResource(
   }
   const host = normal(hostName)
   if (host === '') return undefined
-  const exact = resources.filter((r) => normal(r.name) === host)
-  if (exact.length > 0) return only(exact)
+  const { byName, byLabel } = indexOf(resources)
+  const exact = byName.get(host)
+  if (exact) return only(exact)
 
   const label = firstLabel(host)
   if (label === undefined) return undefined
-  return only(resources.filter((r) => {
-    const name = normal(r.name)
-    // Two full names in different domains are different machines.
-    return (!host.includes('.') || !name.includes('.')) && firstLabel(name) === label
-  }))
+  // Two full names in different domains are different machines.
+  return only((byLabel.get(label) ?? []).filter(({ name }) => !host.includes('.') || !name.includes('.')).map(({ resource }) => resource))
 }
 
 /** Whether two names mean the same machine, by the same rules. */
