@@ -98,6 +98,15 @@ test('alerts, then one alert, then its machine', async () => {
   await press('Open host-stuck'); await until('root disk'); await until('cores')
   await press('Back'); await press('Back')
 })
+test('silencing one alert, then unsilencing it', async () => {
+  await press('alerts'); await until('MemoryAlmostFull')
+  await press('MemoryAlmostFull'); await until('Only this alert')
+  await press('1 hour'); await until('Silence: 1 hour')
+  await press('Silence: 1 hour'); await until('Silenced until', 4000)
+  await press('Unsilence'); await until('Only this alert', 4000)
+  await press('Back')
+  expect(() => button('boards')).not.toThrow()
+})
 test('boards: variables resolve and every kind of panel draws', async () => {
   await press('boards'); await until('Service overview')
   await press('Service overview'); await until('Error budget'); await until('42%')

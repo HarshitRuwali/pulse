@@ -1,9 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { View } from 'nitro-ui-renderer'
 import { Linking } from 'nitro-links'
 import { groupAlerts } from '../core/alerts'
-import type { AlertInstance } from '../core/types'
+import { clock } from '../core/clock'
+import { silenceEndsAt, SILENCE_LENGTHS, silenceFor, type SilenceLength } from '../core/silence'
+import type { AlertInstance, Silence } from '../core/types'
 import { format } from '../core/units'
+import { store } from '../state/device'
 import { useAppState } from '../state/hooks'
 import { ageNote, isStale, useAlerts } from '../state/queries'
 import { Button, TextButton } from '../ui/press'
@@ -50,6 +53,46 @@ export function AlertRows({ alerts, onHost = false }: { alerts: AlertInstance[];
   )
 }
 
+/** Silences this one instance, on every label it carries. Grafana keeps it firing. */
+function SilenceBox({ alert }: { alert: AlertInstance }) {
+  const [silences, setSilences] = useState<Silence[]>([])
+  const [chosen, setChosen] = useState<SilenceLength>()
+  const [problem, setProblem] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const refresh = async () => { try { setSilences(await store.api.silences()) } catch { setSilences([]) } }
+  useEffect(() => { void refresh() }, [])
+  const current = silenceFor(alert, silences, Date.now())
+  const act = async (run: () => Promise<unknown>) => {
+    setBusy(true); setProblem(undefined)
+    try { await run(); await refresh(); setChosen(undefined) }
+    catch (error) { setProblem(error instanceof Error ? error.message : String(error)) }
+    finally { setBusy(false) }
+  }
+  return (
+    <Section title="silence">
+      <Card gap={8}>
+        {current ? (
+          <>
+            <Body size={13.5}>{`Silenced until ${clock(current.endsAt, Infinity)}. It is still firing.`}</Body>
+            <Button title="Unsilence" isEnabled={!busy} onPress={() => { void act(() => store.api.unsilence(current.id)) }} />
+          </>
+        ) : (
+          <>
+            <Body size={13.5} tone="dim">Only this alert, on this machine. Others keep ringing.</Body>
+            {SILENCE_LENGTHS.map((length) => (
+              <Row key={length.id} title={length.title} isSelected={chosen === length.id}
+                onPress={() => { setChosen(length.id) }} />
+            ))}
+            {chosen ? <Button title={`Silence: ${SILENCE_LENGTHS.find((l) => l.id === chosen)?.title ?? ''}`} isBusy={busy}
+              onPress={() => { void act(() => store.api.silence(alert, silenceEndsAt(chosen, Date.now()))) }} /> : undefined}
+          </>
+        )}
+        {problem ? <Notice tone="red" message={problem} /> : undefined}
+      </Card>
+    </Section>
+  )
+}
+
 export function Alerts() {
   const alerts = useAlerts()
   const groups = alerts.data ? groupAlerts(alerts.data) : undefined
@@ -87,6 +130,7 @@ export function AlertPage({ route }: { route: { params: { alert: AlertInstance }
       </Card>
       {/* No list of what runs on a server here: that belongs on its own page. */}
       {host ? controls.map((c) => <HostControls key={c.extension.id} control={c} host={host} hosts={[]} />) : undefined}
+      <SilenceBox alert={alert} />
       <Triage alert={alert} />
       {host ? <Button title={`Open ${host}`} onPress={() => { nav.push('Host', { name: host }) }} /> : undefined}
       {runbook && /^https?:\/\//.test(runbook) ? (
