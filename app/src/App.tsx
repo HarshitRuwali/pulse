@@ -15,7 +15,7 @@ import { ResourcePage, ResourcesPage } from './screens/Resources'
 import { useNav, type Routes } from './screens/routes'
 import { ExtensionPage, Settings, Setup } from './screens/Settings'
 import { kit, store } from './state/device'
-import { useAppState, useForeground } from './state/hooks'
+import { expireAnswers, useAppState, useForeground } from './state/hooks'
 import { useAlerts } from './state/queries'
 import { isDemo } from './demo'
 import { rgba } from './theme/themes'
@@ -47,6 +47,7 @@ function Home() {
   useEffect(() => {
     const open = () => {
       if (!kit.takeOpenedFromNotification()) return
+      expireAnswers()
       setTab('alerts')
       nav.popToTop()
     }

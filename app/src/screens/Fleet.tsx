@@ -34,7 +34,7 @@ export function Fleet() {
 
   const hosts = useHosts()
   const alerts = useAlerts()
-  const history = useLoad('fleet-history', (api, signal) => fleetHistory(api, settings?.hostLabel ?? 'host', Date.now(), signal))
+  const history = useLoad('fleet-history', (api, signal) => fleetHistory(api, settings?.hostLabel ?? 'host', Date.now(), signal), { isShared: true })
 
   const all = useMemo(
     () => (hosts.data ? fleetOrder(store.withKnownHosts(hosts.data.fetched, hosts.data.source), favourites) : undefined),

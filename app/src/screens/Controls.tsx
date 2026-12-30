@@ -7,7 +7,7 @@ import type { Outcome } from '../state/follow'
 import { format } from '../core/units'
 import { extensionById, extensions } from '../extensions/registry'
 import { kit, store } from '../state/device'
-import { useAppState, useLoad, type Loaded } from '../state/hooks'
+import { expireAnswers, useAppState, useLoad, type Loaded } from '../state/hooks'
 import { rgba } from '../theme/themes'
 import { HoldButton, Press, TextButton } from '../ui/press'
 import { Card, Divider, Empty, Field, Icon, Loading, Notice, Page, Row, Section, type SymbolName } from '../ui/parts'
@@ -33,6 +33,9 @@ async function perform(key: string, extensionId: string, session: ExtensionSessi
     // An answer lost on the way back does not mean that nothing happened.
     store.finishAction(entry, /may have been started/.test(message) ? 'unknown' : 'refused', message)
     throw error
+  } finally {
+    // Whatever came of it, what Grafana said before no longer counts.
+    expireAnswers()
   }
 }
 
